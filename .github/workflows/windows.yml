@@ -109,8 +109,13 @@ jobs:
           $version = $env:CUTPILOT_VERSION
           $candidate = "release/CutPilot-$version-Setup-$env:GITHUB_RUN_ID.exe"
           Move-Item -LiteralPath $env:INSTALLER -Destination $candidate
-          Get-FileHash -LiteralPath $candidate -Algorithm SHA256 | Select-Object -ExpandProperty Hash
+          $hash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
           gh release upload "v$version" "$candidate" --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw 'Setup upload failed' }
+          $name = Split-Path $candidate -Leaf
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v$version" | ConvertFrom-Json
+          $asset = $release.assets | Where-Object { $_.name -eq $name }
+          if ($asset.digest -ne "sha256:$hash") { throw 'The uploaded installer failed verification' }
 
       - name: Create draft GitHub release with Setup only
         if: github.event_name == 'push'
@@ -118,4 +123,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INSTALLER: ${{ steps.setup.outputs.installer }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" "$env:INSTALLER" --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "CutPilot $env:GITHUB_REF_NAME" --generate-notes
+          gh release create "$env:GITHUB_REF_NAME" "$env:INSTALLER" --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "CutPilot $env:GITHUB_REF_NAME"
