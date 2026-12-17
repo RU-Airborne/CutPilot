@@ -37,7 +37,9 @@ Built by [Scaven X](https://github.com/scavenx) at RU Airborne.
 3. **Export PDFs.** Export a single part with **Export PDF**, or click **PDF export → Export all reviewed parts** to batch export everything across all tabs (even if filtered or partially cut).
 4. **Nest and cut.** Bring the PDFs into your nesting software at 100% scale. Double-check a known dimension, verify grain orientation, and apply kerf compensation as usual.
 5. **Log progress.** Open **Cut tracker**, select the part, and update **Pieces cut**. Leave a note if the next person needs to know something.
-6. **Save or share.** Click **Save** for a local project file, or **Team sync** to push counts to GitHub.
+6. **Save or share.** Click **Save** for a local project file, or **Team sync** to push counts to GitHub. Team sync shares a prepared STEP export by default and replaces it when the model or a dependency changes. Turn off **Share STEP files automatically** to sync cuts only. Git history retains earlier exports.
+
+**Optional Google Sheets reports.** Publish the model’s report from **Cut tracker → Google Sheets**. While someone has this branch and model open with Team sync and both accounts signed in, CutPilot checks the report every 15 seconds. It sends edits to materials, thickness, quantities, cut counts and comments to GitHub. For an older report, preview existing edits before publishing. If the same field changed in both places, use **Preview edits** to accept the sheet or **Publish report** to replace columns A–I with the tracker.
 
 <p align="center"> <img src="docs/images/part-details.png" alt="Part inspector with a tapered profile, grain arrow, stock thickness, and required quantity" width="800"> <br> <em>Checking a profile against the assembly. The blue arrow marks grain direction.</em> </p>
 

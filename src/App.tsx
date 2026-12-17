@@ -661,6 +661,7 @@ export default function App() {
                 project={project}
                 setProject={setProject}
                 signedIn={githubAccount.signedIn}
+                googleSignedIn={account.signedIn}
                 paused={!!busy || githubOpen || githubSync.preparing || sheetSync.syncing}
                 signIn={() => showGitHub(undefined, true)}
               />

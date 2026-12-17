@@ -280,8 +280,13 @@
   flex-direction: column;
   align-items: stretch;
   gap: 0.4rem;
-  max-width: 16rem;
-  text-align: right;
+  text-align: center;
+}
+
+.updatetool > .muted {
+  contain: inline-size;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .ghbtn {
@@ -551,6 +556,19 @@
   margin-top: 0;
 }
 
+.sync-timing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 0.7rem;
+}
+
+.sync-timing .settingfilter {
+  margin: 0;
+}
+
 .settingsbody .setupsection.settingsplit {
   display: flex;
   align-items: center;
@@ -587,11 +605,6 @@
 .settingsbody .setupsection.settingsplit > .errdetail {
   flex: 1 1 100%;
   margin: 0.6rem 0 0;
-}
-
-.settingsbody .setupsection.devsection {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
 }
 
 .togglerow {

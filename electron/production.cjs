@@ -7,6 +7,7 @@ const branch = 'cutpilot-data',
   file = 'production.json',
   limit = 8 * 1024 * 1024;
 const hash = /^[a-f0-9]{40}$/;
+const digest = /^[a-f0-9]{64}$/;
 function same(a, b) {
   return (
     a.branch === b.branch && a.assembly === b.assembly && (a.configuration || '') === (b.configuration || '')
@@ -30,7 +31,24 @@ function checkDocument(data, repo) {
         typeof data.steps !== 'object' ||
         Array.isArray(data.steps) ||
         Object.entries(data.steps).some(
-          ([k, v]) => !/^[a-f0-9]{64}$/.test(k) || typeof v !== 'string' || !hash.test(v)
+          ([k, v]) => !digest.test(k) || typeof v !== 'string' || !hash.test(v)
+        ))) ||
+    (data.stepModels !== undefined &&
+      (!data.stepModels ||
+        typeof data.stepModels !== 'object' ||
+        Array.isArray(data.stepModels) ||
+        Object.entries(data.stepModels).some(
+          ([slot, model]) =>
+            !digest.test(slot) ||
+            typeof model?.key !== 'string' ||
+            !digest.test(model.key) ||
+            !data.steps?.[model.key] ||
+            typeof model.fingerprint !== 'string' ||
+            !digest.test(model.fingerprint) ||
+            !Array.isArray(model.paths) ||
+            !model.paths.length ||
+            model.paths.length > 5000 ||
+            model.paths.some((p) => typeof p !== 'string' || !p || p.length > 1000)
         ))) ||
     (data.spreadsheetId !== undefined &&
       (typeof data.spreadsheetId !== 'string' || !/^[\w-]{20,150}$/.test(data.spreadsheetId)))
@@ -45,6 +63,33 @@ class Production {
     this.github = github;
     this.cache = new Map();
   }
+  async document(repo, head) {
+    const response = await this.github.request('/repos/' + repo + '/contents/' + file + '?ref=' + head, {
+      headers: { Accept: 'application/vnd.github.raw+json' },
+    });
+    return checkDocument(JSON.parse((await bytes(response, limit)).toString('utf8')), repo);
+  }
+  // v0.5.0 keyed exports by the complete repository tree. The tracker may
+  // have advanced since the export, so recover its inputs at upload time.
+  async legacyModel(repo, head, key, blob) {
+    const [change] = await this.github.json(
+      '/repos/' + repo + '/commits?sha=' + head + '&path=step%2F' + key + '.json.gz&per_page=1'
+    );
+    if (!hash.test(change?.sha)) return;
+    const original = await this.document(repo, change.sha);
+    if (original.steps?.[key] !== blob) return;
+    for (const row of original.assemblies) {
+      if (!row.files || !hash.test(row.commit) || !change.commit.message.endsWith('for ' + row.assembly))
+        continue;
+      const source = { ...row, repository: repo };
+      const { files } = await this.github.snapshot(repo, row.commit);
+      const paths = Object.keys(row.files);
+      if (steps.keyFor(source, files) !== key || paths.some((p) => files[p] !== row.files[p])) continue;
+      const fingerprint = steps.fingerprint(source, files, paths);
+      if (fingerprint)
+        return { slot: steps.slotFor(source), model: { key, paths, fingerprint, legacy: true } };
+    }
+  }
   async load(repo) {
     let ref;
     try {
@@ -56,10 +101,19 @@ class Production {
     const head = ref.object?.sha;
     if (!hash.test(head)) throw new Error('Invalid tracking branch.');
     if (this.cache.get(repo)?.head === head) return this.cache.get(repo);
-    const response = await this.github.request('/repos/' + repo + '/contents/' + file + '?ref=' + head, {
-      headers: { Accept: 'application/vnd.github.raw+json' },
-    });
-    const data = checkDocument(JSON.parse((await bytes(response, limit)).toString('utf8')), repo);
+    const data = await this.document(repo, head);
+    const indexed = new Set(Object.values(data.stepModels ?? {}).map((m) => m.key));
+    const obsolete = [];
+    // Legacy writers appended keys in upload order. Keep only the most recent
+    // verified export per model. Leave unidentifiable files untouched.
+    for (const [key, blob] of Object.entries(data.steps ?? {}).reverse()) {
+      if (indexed.has(key)) continue;
+      const old = await this.legacyModel(repo, head, key, blob).catch(() => null);
+      if (!old) continue;
+      data.stepModels ??= {};
+      if (!data.stepModels[old.slot]) data.stepModels[old.slot] = old.model;
+      else obsolete.push(key);
+    }
     // Inspect the exact parent once per head. Never replace a team's own README,
     // even if it has a different case or extension. Skip incomplete listings.
     const root = await this.github.json('/repos/' + repo + '/contents?ref=' + head).catch(() => null);
@@ -68,7 +122,7 @@ class Production {
       root.length < 1000 &&
       root.some((f) => f.name === file) &&
       !root.some((f) => /^readme(?:\.|$)/i.test(f.name));
-    const result = { head, data, needsReadme };
+    const result = { head, data, needsReadme, obsolete };
     this.cache.set(repo, result);
     if (this.cache.size > 8) this.cache.delete(this.cache.keys().next().value);
     return result;
@@ -93,25 +147,27 @@ class Production {
       ...(await steps.status(this.github.directory, source, data)),
     };
   }
-  async write(source, expected, assembly, spreadsheetId, includeStep = false) {
+  async write(source, expected, assembly, spreadsheetId, includeStep = true) {
     const repo = selection(source),
       base = '/repos/' + repo;
     if (!same(source, assembly) || !hash.test(assembly.commit) || !assembly.parts?.length)
       throw new Error('Invalid shared assembly.');
-    const { head, data, needsReadme } = await this.load(repo);
+    const { head, data, needsReadme, obsolete = [] } = await this.load(repo);
     if (expected !== head) return { conflict: true };
     // A client with old CAD must not replace a teammate's newer revision.
     const cad = await this.github.json(base + '/branches/' + encodeURIComponent(source.branch));
     if (cad.commit?.sha !== assembly.commit)
       throw new Error('Check for CAD updates before sharing. Your edits are saved locally.');
-    const readmeOnly =
-      needsReadme &&
-      !includeStep &&
+    const prior = data.assemblies.find((a) => same(a, assembly));
+    // A poll or a retry may follow another user's upload of the same inputs.
+    const sendStep =
+      includeStep === true && !!(await steps.status(this.github.directory, source, data)).stepBytes;
+    const unchanged =
+      !sendStep &&
       (data.spreadsheetId || spreadsheetId) === data.spreadsheetId &&
-      isDeepStrictEqual(
-        data.assemblies.find((a) => same(a, assembly)),
-        assembly
-      );
+      isDeepStrictEqual(prior, assembly);
+    if (unchanged && !needsReadme) return { head };
+    const readmeOnly = unchanged && needsReadme;
     const next = readmeOnly
       ? data
       : checkDocument(
@@ -133,10 +189,20 @@ class Production {
     const parent = head ? await this.github.json(base + '/git/commits/' + head) : null;
     if (head && !hash.test(parent?.tree?.sha)) throw new Error('Cannot verify tracking history.');
     const entries = [];
-    if (includeStep === true) {
-      const { key, entry } = await steps.upload(this.github, source, assembly.commit, send);
-      next.steps = { ...data.steps, [key]: entry.sha };
+    if (sendStep) {
+      const { slot, model, entry } = await steps.upload(this.github, source, assembly.commit, send);
+      const previous = data.stepModels?.[slot];
+      next.stepModels = { ...data.stepModels, [slot]: model };
+      next.steps = { ...data.steps, [model.key]: entry.sha };
+      if (previous && previous.key !== model.key) delete next.steps[previous.key];
+      // v0.5.0 named exports by revision. Only remove a legacy file when
+      // the prior CAD snapshot proves it belongs to this branch and model.
+      for (const key of previous?.legacy ? [...obsolete, previous.key] : obsolete) {
+        entries.push({ path: 'step/' + key + '.json.gz', type: 'blob', mode: '100644', sha: null });
+        if (key !== model.key) delete next.steps[key];
+      }
       entries.push(entry);
+      checkDocument(next, repo);
     }
     if (!readmeOnly) {
       const content = JSON.stringify(next) + '\n';
@@ -160,7 +226,12 @@ class Production {
       if ([409, 422].includes(e.status) && (await this.load(repo)).head !== head) return { conflict: true };
       throw e;
     }
-    this.cache.set(repo, { head: commit.sha, data: next, needsReadme: false });
+    this.cache.set(repo, {
+      head: commit.sha,
+      data: next,
+      needsReadme: false,
+      obsolete: sendStep ? [] : obsolete,
+    });
     return { head: commit.sha };
   }
 }

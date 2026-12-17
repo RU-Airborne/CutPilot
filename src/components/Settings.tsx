@@ -7,6 +7,7 @@ import type { Theme } from '../theme';
 import type { GoogleStatus, GitHubStatus, Project, TaperMode } from '../types';
 import { SplashGallery } from './SplashGallery';
 import { SettingsHeader } from './SettingsHeader';
+import { TeamSyncSettings } from './TeamSyncSettings';
 import { UserAvatar } from './UserAvatar';
 import { BranchGlyph } from './BranchGlyph';
 export default function Settings({
@@ -119,6 +120,7 @@ export default function Settings({
             )}
           </section>
         )}
+        <TeamSyncSettings />
         <section className="setupsection settingsplit">
           <div className="settingtext">
             <h3>Appearance</h3>

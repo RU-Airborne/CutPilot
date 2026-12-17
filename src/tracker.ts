@@ -1,4 +1,3 @@
-import { validLabel } from './partLabel';
 import { partKey, updatePart } from './model';
 import { stockThickness, validThickness } from './stock';
 import type { GitSelection, Part, Project, TrackerRow } from './types';
@@ -105,6 +104,7 @@ export function previewTracker(
       continue;
     }
     if (
+      !report &&
       row.material &&
       before.material &&
       row.material.trim().toLowerCase() !== before.material.trim().toLowerCase()
@@ -117,7 +117,7 @@ export function previewTracker(
     if (
       row.stockThickness !== undefined &&
       (!validThickness(row.stockThickness) ||
-        Math.abs(row.stockThickness - (stockThickness(before) ?? 0)) > 0.001)
+        (!report && Math.abs(row.stockThickness - (stockThickness(before) ?? 0)) > 0.001))
     ) {
       warnings.push(
         `${before.name}: sheet thickness differs; left unchanged. Use Import BOM to change stock first.`
@@ -144,13 +144,8 @@ export function previewTracker(
       continue;
     }
     const patch: Partial<Part> = { quantity, cut };
-    if (report && row.name !== before.name) {
-      if (!validLabel(row.name)) {
-        warnings.push(before.name + ': invalid label. Row skipped.');
-        continue;
-      }
-      patch.name = row.name;
-    }
+    if (report && row.stockThickness !== undefined && row.stockThickness !== stockThickness(before))
+      patch.stockThickness = row.stockThickness;
     if (row.spare !== undefined && spare !== (before.spare ?? 0)) patch.spare = spare;
     if (row.material && row.material !== before.material) patch.material = row.material;
     if (row.pdfUrl !== undefined) {

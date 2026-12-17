@@ -188,7 +188,7 @@ test('backfills a missing README without rewriting production data and preserves
   }
 });
 
-test('STEP sharing is opt-in, pins every CAD input and rebuilds placements without opening SolidWorks', async (t) => {
+test('STEP sharing defaults on, tracks model dependencies and rebuilds placements without SolidWorks', async (t) => {
   const steps = require('../electron/step-bundle.cjs');
   const { prepare } = require('../electron/solidworks.cjs');
   const { sha: hash } = require('../electron/github.cjs');
@@ -200,7 +200,7 @@ test('STEP sharing is opt-in, pins every CAD input and rebuilds placements witho
   const model = {
     ...source,
     configuration: 'Default',
-    files: { [source.assembly]: sha(10), [file]: sha(11) },
+    files: { [source.assembly]: sha(10), [file]: sha(11), 'data.csv': sha(13) },
     commit: row.commit,
   };
   const data = 'ISO-10303-21;\nEND-ISO-10303-21;';
@@ -210,7 +210,7 @@ test('STEP sharing is opt-in, pins every CAD input and rebuilds placements witho
     assemblyFiles: [source.assembly, file],
     warnings: [],
     profileCache: folder,
-    definitions: [{ key, path: file, configuration: 'Default', step, dependencies: [file] }],
+    definitions: [{ key, path: file, configuration: 'Default', step, dependencies: [file, 'data.csv'] }],
     occurrences: [
       {
         key,
@@ -227,17 +227,22 @@ test('STEP sharing is opt-in, pins every CAD input and rebuilds placements witho
   await steps.remember(folder, model, { ...manifest, partialImport: true });
   assert.equal((await steps.status(folder, model, {})).stepBytes, 0);
   await steps.remember(folder, model, manifest);
-  let blob, tree, document;
+  let blob,
+    tree,
+    document,
+    uploads = 0;
   const github = {
     directory: folder,
     snapshot: async () => model,
     json: async (route) => {
-      if (route.includes('/branches/')) return { commit: { sha: row.commit } };
+      if (route.includes('/branches/')) return { commit: { sha: model.commit } };
+      if (route.includes('/git/commits/')) return { tree: { sha: sha(4) } };
       throw Object.assign(new Error('No data branch'), { status: 404 });
     },
     request: async (route, options) => {
       const body = JSON.parse(options.body);
       if (route.endsWith('/git/blobs')) {
+        uploads++;
         blob = Buffer.from(body.content, 'base64');
         assert.equal(require('node:zlib').gunzipSync(blob).toString().includes('local.step'), false);
         return Response.json({
@@ -254,17 +259,20 @@ test('STEP sharing is opt-in, pins every CAD input and rebuilds placements witho
   const client = new Production(github);
   assert.ok((await client.read(model)).stepBytes > 0);
   const assembly = { ...row, configuration: 'Default' };
-  await client.write(model, null, assembly);
+  await client.write(model, null, assembly, undefined, false);
   assert.deepEqual(
     tree.map((entry) => entry.path),
     ['production.json', 'README.md']
   );
   assert.equal(blob, undefined);
-  await client.write(model, null, assembly, undefined, true);
+  await client.write(model, null, assembly);
   assert.equal(tree.length, 3);
   assert.equal(tree[2].path, 'README.md');
   assert.match(tree[1].path, /^step\/[0-9a-f]{64}\.json\.gz$/);
   assert.equal((await steps.status(folder, model, document)).stepShared, true);
+  const unrelated = { ...model, files: { ...model.files, 'Other.SLDPRT': sha(33) } };
+  assert.equal((await steps.status(folder, unrelated, document)).stepShared, true);
+  assert.ok((await steps.status(folder, unrelated, {})).stepBytes);
   const second = {
     directory: path.join(folder, 'other'),
     snapshot: async () => ({ ...model, commit: sha(12) }),
@@ -296,6 +304,83 @@ test('STEP sharing is opt-in, pins every CAD input and rebuilds placements witho
   await assert.rejects(steps.reuse(production, { ...model, configuration: 'Other' }, folder), /Invalid STEP/);
   blob[3] ^= 1;
   await assert.rejects(steps.reuse(production, model, folder), /Invalid STEP/);
+  const first = document;
+  const slotPath = tree[1].path;
+  const firstKey = Object.keys(first.steps)[0];
+  client.load = async () => ({ head: sha(5), data: first });
+  await client.write(unrelated, sha(5), { ...assembly, parts: [{ name: 'Renamed' }] });
+  assert.equal(uploads, 1);
+  assert.deepEqual(
+    tree.map((e) => e.path),
+    ['production.json']
+  );
+  model.files[file] = sha(24);
+  model.commit = sha(25);
+  const revised = { ...assembly, commit: model.commit };
+  assert.equal((await steps.status(folder, model, first)).stepBytes, 0);
+  await steps.remember(folder, model, manifest);
+  await client.write(model, sha(5), revised);
+  assert.equal(uploads, 2);
+  assert.equal(tree[1].path, slotPath);
+  assert.equal(Object.keys(document.steps).length, 1);
+  assert.equal(document.steps[firstKey], undefined);
+  assert.equal(Object.keys(document.stepModels).length, 1);
+  assert.equal((await steps.status(folder, model, document)).stepShared, true);
+  assert.equal((await steps.status(folder, unrelated, document)).stepShared, undefined);
+  assert.equal(
+    (await fs.readdir(path.join(folder, 'assembly-step-v2'))).filter((f) => f.endsWith('.gz')).length,
+    1
+  );
+  const secondBranch = { ...model, branch: 'prototype-2' };
+  const current = document;
+  client.load = async () => ({ head: sha(6), data: current });
+  await steps.remember(folder, secondBranch, manifest);
+  await client.write(secondBranch, sha(6), { ...revised, branch: secondBranch.branch });
+  assert.notEqual(tree[1].path, slotPath);
+  assert.equal(Object.keys(document.steps).length, 2);
+  assert.equal((await steps.status(folder, model, document)).stepShared, true);
+});
+
+test('recovers a v0.5.0 export after unrelated commits advanced the tracker', async () => {
+  const steps = require('../electron/step-bundle.cjs');
+  const files = { [source.assembly]: sha(3), 'Tail.SLDASM': sha(4) };
+  const current = { ...source, files: { ...files, 'Tail.SLDASM': sha(5) }, commit: sha(6) };
+  const key = steps.keyFor(source, files);
+  const original = {
+    version: 1,
+    repository: 'team/plane',
+    steps: { [key]: sha(7) },
+    assemblies: [{ ...row, files: { [source.assembly]: sha(3) } }],
+  };
+  const client = new Production({
+    directory: 'unused',
+    snapshot: async (_repo, commit) => {
+      assert.equal(commit, row.commit);
+      return { files };
+    },
+    json: async (route) => {
+      if (route.includes('/git/ref/')) return { object: { sha: sha(8) } };
+      if (route.includes('/commits?'))
+        return [
+          {
+            sha: sha(9),
+            commit: { message: '[via CutPilot] Update cutting progress for ' + source.assembly },
+          },
+        ];
+      return [];
+    },
+    request: async (route) =>
+      Response.json(
+        route.endsWith(sha(9))
+          ? original
+          : { ...original, assemblies: [{ ...original.assemblies[0], commit: current.commit }] }
+      ),
+  });
+  assert.equal((await client.read(current)).stepShared, true);
+  assert.equal(
+    (await client.read({ ...current, files: { ...current.files, [source.assembly]: sha(10) } })).stepShared,
+    undefined
+  );
 });
 
 test('imports a local SLDPRT from a disposable copy without creating a GitHub tracker', async (t) => {
@@ -382,13 +467,21 @@ test('reports isolate assembly tabs, write literal labels and preview edits with
     if (route.includes('?fields=')) return { sheets: sheet ? [sheet] : [] };
     if (route.includes('/values/')) return { values };
     writes++;
-    const [add, mark, write] = options.body.requests;
+    const requests = options.body.requests;
+    const [add, mark, write] = requests;
+    assert.equal(add.addSheet.properties.gridProperties.frozenRowCount, 2);
+    assert.ok(requests.some((r) => r.mergeCells?.range.endColumnIndex === 7));
     sheet = {
       properties: add.addSheet.properties,
-      developerMetadata: [mark.createDeveloperMetadata.developerMetadata],
+      developerMetadata: [
+        mark.createDeveloperMetadata.developerMetadata,
+        requests.at(-1).createDeveloperMetadata.developerMetadata,
+      ],
     };
     values = write.updateCells.rows.map((row) => row.values.map((c) => Object.values(c.userEnteredValue)[0]));
-    assert.equal(write.updateCells.rows[1].values[6].userEnteredValue.stringValue, '=test');
+    assert.match(values[0][0], /Edit directly in CutPilot whenever possible to avoid conflicts/);
+    assert.match(values[0][0], /edit only columns B–G .*comments.*break sync/);
+    assert.equal(write.updateCells.rows[2].values[6].userEnteredValue.stringValue, '=test');
   });
   const p = {
     gitSource: source,
@@ -407,9 +500,19 @@ test('reports isolate assembly tabs, write literal labels and preview edits with
     ],
   };
   const id = 'a'.repeat(30);
-  await api.report(id, p);
-  values[1][5] = 3;
+  const published = await api.report(id, p);
+  values[2][5] = 3;
+  const auto = await api.report(id, { gitSource: source, teamBase: true }, 'watch');
+  assert.equal(auto.publication, published.publication);
+  assert.equal(auto.rows[0].cut, 3);
+  values.shift(); // older reports have no frozen warning
   assert.equal((await api.report(id, p, true)).rows[0].cut, 3);
+  assert.equal(
+    (await api.report(id, { ...p, gitSource: { ...source, branch: 'main' } }, 'watch')).rows,
+    undefined
+  );
+  values[0][0] = 'Broken header';
+  await assert.rejects(api.report(id, p, 'watch'), /columns changed/);
   await assert.rejects(api.report(id, { ...p, gitSource: { ...source, branch: 'main' } }, true), /Publish/);
   assert.equal(writes, 1);
 });

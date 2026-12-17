@@ -31,6 +31,14 @@ app.whenReady().then(async () => {
     })()`);
     assert.ok(ready, 'CutPilot did not reach the sidebar during first launch');
     await pause(300);
+    // This window loads the production bundle used by the Windows installer.
+    assert.equal(
+      await win.webContents.executeJavaScript(
+        "!!document.querySelector('.settingspage') && !document.querySelector('.devsection, .splashrow')"
+      ),
+      true,
+      'Release Settings must open without the Debug preview menu'
+    );
     win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('DOM.enable');
     await win.webContents.debugger.sendCommand('CSS.enable');

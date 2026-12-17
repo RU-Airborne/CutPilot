@@ -6,6 +6,8 @@ import { ThemeChoiceDialog } from './ThemeChoiceDialog';
 import GitHubSignIn from './GitHubSignIn';
 import { StartingUpSplash, Welcome } from './shell/Welcome';
 
+if (import.meta.env.DEV) void import('../styles/solidlocker/splash-preview.css');
+
 const screens = ['Appearance', 'Starting up', 'Welcome', 'GitHub sign-in'] as const;
 export function SplashGallery({ theme, onPreview }: { theme: Theme; onPreview: (theme?: Theme) => void }) {
   const [screen, setScreen] = useState<(typeof screens)[number]>();

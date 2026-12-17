@@ -1,7 +1,8 @@
 // Shared tracker contract. All Google calls are injected so the same code is tested offline.
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const PARTS = 'CutPilot',
   LOG = 'CutPilot cuts';
+const editAdvice = 'Edit directly in CutPilot whenever possible to avoid conflicts.';
 const {
   HEADERS,
   LEGACY_HEADERS,
@@ -105,6 +106,23 @@ function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, 
         start: { sheetId: partId, rowIndex: 0, columnIndex: 0 },
         rows,
         fields: 'userEnteredValue,userEnteredFormat.textFormat.link',
+      },
+    },
+    {
+      repeatCell: {
+        range: {
+          sheetId: partId,
+          startRowIndex: 0,
+          endRowIndex: 1,
+          startColumnIndex: 0,
+          endColumnIndex: visible,
+        },
+        cell: {
+          note:
+            editAdvice +
+            '\nEdit only comments, materials and input numbers. Changing labels, headers, IDs or formulas can break sync. Record cuts in CutPilot.',
+        },
+        fields: 'note',
       },
     },
     {
@@ -763,7 +781,7 @@ class GoogleSheets {
   // report separate from the live Sheets tracker and its append-only log.
   async report(input, project, preview = false) {
     if (!project.gitSource || !project.teamBase) throw new Error('Join a shared assembly first.');
-    const parts = this.parts(project),
+    const parts = preview ? [] : this.parts(project),
       tabs = trackerTabs(project);
     const headers = [
       'Part label',
@@ -776,6 +794,10 @@ class GoogleSheets {
       'CutPilot ID',
       'Revision',
     ];
+    const warning =
+      '⚠ ' +
+      editAdvice +
+      '\nIn Sheets, edit only columns B–G (material, thickness, quantities, cut counts and comments). Changes to labels, IDs, headers or the table structure can break sync.';
     const title = tabs.parts + ' · report ' + tabs.key.slice(0, 8);
     let id;
     if (!input && !preview) {
@@ -791,6 +813,8 @@ class GoogleSheets {
     );
     if (found.length > 1) throw new Error('Duplicate cutting reports for this assembly.');
     const sheet = found[0]?.properties;
+    const marker = found[0]?.developerMetadata?.find((m) => m.metadataKey === 'cutpilot.publication');
+    let hasWarning = false;
     const sheetId = sheet?.sheetId ?? Math.max(0, ...meta.sheets.map((s) => s.properties.sheetId)) + 1;
     const link = {
       spreadsheetId: id,
@@ -802,7 +826,9 @@ class GoogleSheets {
       const result = await this.request(
         '/spreadsheets/' + id + '/values/' + range + '?valueRenderOption=UNFORMATTED_VALUE'
       );
-      const [heading, ...rows] = result.values || [];
+      const values = result.values || [];
+      hasWarning = values[0]?.[0]?.startsWith?.('⚠') === true;
+      const [heading, ...rows] = hasWarning ? values.slice(1) : values;
       if (JSON.stringify(heading) !== JSON.stringify(headers))
         throw new Error('Report columns changed. Restore the CutPilot headers before continuing.');
       if (preview) {
@@ -815,6 +841,7 @@ class GoogleSheets {
               typeof revision !== 'string' ||
               typeof name !== 'string' ||
               typeof material !== 'string' ||
+              (thickness !== '' && !validThickness(thickness)) ||
               ![quantity, spare, cut].every(Number.isInteger)
             )
               throw new Error('A report row is missing its identity, label or quantity.');
@@ -830,17 +857,18 @@ class GoogleSheets {
               stockThickness: thickness || undefined,
             };
           });
-        return { ...link, rows: changes };
+        return { ...link, rows: changes, publication: marker?.metadataValue };
       }
-      if (parts.length + 1 > sheet.gridProperties.rowCount)
+      if (parts.length + 2 > sheet.gridProperties.rowCount)
         requests.push({
           appendDimension: {
             sheetId,
             dimension: 'ROWS',
-            length: parts.length + 1 - sheet.gridProperties.rowCount,
+            length: parts.length + 2 - sheet.gridProperties.rowCount,
           },
         });
     } else {
+      if (preview === 'watch') return link;
       if (preview) throw new Error('Publish a report for this assembly first.');
       requests.push(
         {
@@ -848,7 +876,7 @@ class GoogleSheets {
             properties: {
               sheetId,
               title,
-              gridProperties: { frozenRowCount: 1, rowCount: 1001, columnCount: headers.length },
+              gridProperties: { frozenRowCount: 2, rowCount: 1002, columnCount: headers.length },
             },
           },
         },
@@ -865,6 +893,7 @@ class GoogleSheets {
       );
     }
     const values = [
+      [warning],
       headers,
       ...parts.map((p) => [
         p.name,
@@ -885,6 +914,8 @@ class GoogleSheets {
         fields: 'userEnteredValue',
       },
     });
+    const banner = { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 7 };
+    if (!hasWarning) requests.push({ mergeCells: { range: banner, mergeType: 'MERGE_ALL' } });
     if (!sheet)
       requests.push(
         {
@@ -898,8 +929,60 @@ class GoogleSheets {
           },
         }
       );
+    requests.push(
+      {
+        updateSheetProperties: {
+          properties: { sheetId, gridProperties: { frozenRowCount: 2 } },
+          fields: 'gridProperties.frozenRowCount',
+        },
+      },
+      {
+        repeatCell: {
+          range: banner,
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 1, green: 0.94, blue: 0.76 },
+              textFormat: { bold: true, foregroundColor: { red: 0.35, green: 0.21, blue: 0.02 } },
+              verticalAlignment: 'MIDDLE',
+              wrapStrategy: 'WRAP',
+            },
+          },
+          fields:
+            'userEnteredFormat.backgroundColor,userEnteredFormat.textFormat,userEnteredFormat.verticalAlignment,userEnteredFormat.wrapStrategy',
+        },
+      },
+      {
+        updateDimensionProperties: {
+          range: { sheetId, dimension: 'ROWS', startIndex: 0, endIndex: 1 },
+          properties: { pixelSize: 76 },
+          fields: 'pixelSize',
+        },
+      }
+    );
+    // A republish replaces the report, so readers must start a fresh baseline.
+    const publication = randomUUID();
+    requests.push(
+      marker
+        ? {
+            updateDeveloperMetadata: {
+              dataFilters: [{ developerMetadataLookup: { metadataId: marker.metadataId } }],
+              developerMetadata: { metadataValue: publication },
+              fields: 'metadataValue',
+            },
+          }
+        : {
+            createDeveloperMetadata: {
+              developerMetadata: {
+                metadataKey: 'cutpilot.publication',
+                metadataValue: publication,
+                location: { sheetId },
+                visibility: 'DOCUMENT',
+              },
+            },
+          }
+    );
     await this.request('/spreadsheets/' + id + ':batchUpdate', { method: 'POST', body: { requests } });
-    return link;
+    return { ...link, publication };
   }
   async upload(link, project) {
     const parts = this.parts(project),

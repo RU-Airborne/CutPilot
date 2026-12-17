@@ -42,6 +42,7 @@ type Row = Pick<Part, (typeof fields)[number]> & {
   };
 };
 export interface Assembly extends Omit<GitSelection, 'repository'> {
+  report?: import('./teamReport').ReportState;
   subassemblies?: GitSource['subassemblies'];
   assemblyCopies?: number;
   commit: string;
@@ -118,7 +119,7 @@ export function snapshot(p: Project): Assembly {
       reviewed: ready(part),
     };
   });
-  // Only tracking data goes into production.json. STEP data is a separate opt-in Git blob.
+  // Geometry is stored separately from the tracking document.
   const history = (p.cutHistory ?? []).map((h) =>
     pick(h, [
       'id',
@@ -150,6 +151,7 @@ export function snapshot(p: Project): Assembly {
     parts,
     history,
     events,
+    report: p.teamBase?.report,
   };
 }
 function union<T extends { id: string }>(first: T[], second: T[]) {
@@ -231,6 +233,7 @@ export function merge(base: Assembly, local: Assembly, remote: Assembly): Assemb
     throw conflict('assembly copies');
   return {
     ...local,
+    report: remote.report,
     assemblyCopies,
     parts,
     history: union(remote.history, local.history),

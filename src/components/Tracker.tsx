@@ -16,6 +16,7 @@ import {
 import GoogleSetup from './GoogleSetup';
 import InspectorSlot from './InspectorSlot';
 import { previewTracker, trackerSourceWarnings } from '../tracker';
+import { reportSeed, reportPreview } from '../teamReport';
 import type { GoogleStatus, Part, Project, SheetSnapshot, TrackerRow } from '../types';
 import { ready } from '../model';
 import { assemblyPending } from '../github';
@@ -134,6 +135,7 @@ function ImportPreview({
                       'name',
                       'pdfUrl',
                       'material',
+                      'stockThickness',
                       'notes',
                       'reviewed',
                       'subsystem',
@@ -148,8 +150,9 @@ function ImportPreview({
                         ({
                           name: 'Label → ' + c.after.name,
                           pdfUrl: 'Lasercut File',
-                          material: 'Material',
-                          notes: 'Comments',
+                          material: 'Material → ' + c.after.material,
+                          stockThickness: 'Thickness → ' + c.after.stockThickness + ' mm',
+                          notes: 'Comments → ' + (c.after.notes || '(cleared)'),
                           reviewed: 'Readiness',
                           subsystem: 'Subsystem',
                           cadFile: 'CAD file',
@@ -322,7 +325,7 @@ export default function Tracker({
       const result = await api().googleReport(reportUrl || url, project, read);
       setUrl(result.url);
       if (result.rows) {
-        const proposed = previewTracker(project, result.rows, false, true);
+        const proposed = reportPreview(project, result);
         sheetDialog.current?.close();
         setPreview({
           ...proposed,
@@ -332,7 +335,7 @@ export default function Tracker({
           useStatus: false,
         });
       } else {
-        onChange({ ...project, teamSheetId: result.spreadsheetId });
+        onChange({ ...project, teamSheetId: result.spreadsheetId, reportSeed: reportSeed(project, result) });
         sheetDialog.current?.close();
         onNotice('Published cutting report.');
       }
@@ -484,9 +487,10 @@ export default function Tracker({
               {team ? (
                 <>
                   <p className="tracker-help">
-                    GitHub keeps the team counts. Publish replaces this model’s report columns A–I. Preview
-                    edits first to import label, count and comment changes. Everyone with repository access
-                    can see the spreadsheet link.
+                    While signed in, CutPilot checks this model’s report every 15 seconds and syncs edits to
+                    GitHub. Edit directly in CutPilot whenever possible to avoid conflicts. In Sheets, edit
+                    only columns B–G. Changes to labels, IDs, headers or the table structure can break sync.
+                    Publishing replaces columns A–I.
                   </p>
                   <div className="tracker-connection">
                     {reportUrl ? (

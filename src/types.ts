@@ -204,6 +204,7 @@ export interface Project {
   assemblyCopies?: number;
   teamBase?: import('./production').Assembly;
   teamSheetId?: string;
+  reportSeed?: import('./teamReport').ReportState;
   displayMeshVersion?: number;
   sourceWarnings?: string[];
   exportBlocked?: boolean;
@@ -280,9 +281,9 @@ export interface Bridge {
   onLaunch(callback: () => void): () => void;
   googleReport(
     input: string,
-    project: Project,
-    preview: boolean
-  ): Promise<{ spreadsheetId: string; url: string; rows?: TrackerRow[] }>;
+    project: Project | { gitSource: GitSelection; teamBase: true },
+    preview: boolean | 'watch'
+  ): Promise<{ spreadsheetId: string; url: string; rows?: TrackerRow[]; publication?: string }>;
   githubStatus(): Promise<GitHubStatus>;
   checkForUpdate(): Promise<{ current: string; latest: string; newer: boolean; url: string }>;
   githubSignIn(token?: string): Promise<GitHubStatus>;

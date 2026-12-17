@@ -922,7 +922,207 @@ it('uses a saved workspace for an unchanged SolidLocker handoff without starting
   expect(api.githubPrepare).not.toHaveBeenCalled();
   expect(entries.get(s.branch)?.gitSource?.preparedCommit).toBe('f'.repeat(40));
 });
-it('shares only the pasted Sheets ID and includes STEP files only when checked', async () => {
+it('imports sheet edits into the active GitHub team while keeping unsent cuts on their own timer', async () => {
+  vi.useFakeTimers();
+  const { snapshot } = await import('./production');
+  const { reportSeed } = await import('./teamReport');
+  const p = preparedProject(),
+    s = p.gitSource!;
+  p.teamSheetId = 'Z'.repeat(32);
+  const link = {
+    spreadsheetId: p.teamSheetId,
+    url: 'https://docs.google.com/spreadsheets/d/' + p.teamSheetId + '/edit#gid=8',
+  };
+  const seen = reportSeed(p, link);
+  p.teamBase = { ...snapshot(p), report: seen };
+  const row = structuredClone(seen.rows[0]);
+  localStorage.setItem(
+    'cutpilot.team.' + JSON.stringify([s.repository, s.branch, s.assembly, s.configuration]),
+    'on'
+  );
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  vi.mocked(api.googleStatus).mockResolvedValue({
+    signedIn: true,
+    email: 'person@example.com',
+    configured: true,
+  });
+  api.googleReport = vi.fn(async () => ({ ...link, rows: [structuredClone(row)] }));
+  let remote = p.teamBase;
+  api.productionRead = vi.fn(async () => ({
+    head: 'base',
+    spreadsheetId: p.teamSheetId,
+    assembly: structuredClone(remote),
+  }));
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, a) => {
+    remote = structuredClone(a);
+    return { head: 'next' };
+  });
+  await render(p);
+  const advance = async () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+  await advance();
+  expect(api.googleReport).toHaveBeenCalled();
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  row.cut = 2;
+  row.notes = 'Cutter one';
+  row.material = 'Basswood';
+  row.stockThickness = 3.175;
+  await advance();
+  expect(remote.parts[0]).toMatchObject({
+    cut: 2,
+    notes: 'Cutter one',
+    material: 'Basswood',
+    stockThickness: 3.175,
+    reviewed: false,
+  });
+  expect(remote.events).toHaveLength(1);
+  expect(remote.events[0]).toMatchObject({ delta: 1, by: 'Google Sheets' });
+  await advance();
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+  await click('[data-page="tracker"]');
+  await click('.part-data-row');
+  await click('[aria-label="Increase cut quantity"]');
+  row.notes = 'Second update';
+  await advance();
+  expect(remote.parts[0]).toMatchObject({ cut: 2, notes: 'Second update' });
+  await named('Save', host.querySelector('.ghbar')!);
+  expect(vi.mocked(api.saveProject).mock.lastCall![0].parts[0]).toMatchObject({
+    cut: 3,
+    notes: 'Second update',
+  });
+});
+
+it('rechecks a competing report import and refuses stale counts or altered identities', async () => {
+  const { snapshot, receive } = await import('./production');
+  const { reportSeed, syncReport } = await import('./teamReport');
+  const p = preparedProject();
+  p.teamSheetId = 'x'.repeat(28);
+  const link = { spreadsheetId: p.teamSheetId, url: 'sheet#gid=9' };
+  const seen = reportSeed(p, link);
+  p.teamBase = { ...snapshot(p), report: seen };
+  const row = structuredClone(seen.rows[0]);
+  let remote = p.teamBase;
+  api.googleReport = vi.fn(async () => ({ ...link, rows: [structuredClone(row)] }));
+  api.productionRead = vi.fn(async () => ({
+    head: 'a',
+    assembly: structuredClone(remote),
+    spreadsheetId: p.teamSheetId,
+  }));
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, assembly) => {
+    remote = structuredClone(assembly);
+    return { conflict: true };
+  });
+  const run = (project: Project) => syncReport(api, project, () => true);
+  row.cut = 2;
+  const result = await run(p);
+  expect(result?.team?.parts[0].cut).toBe(2);
+  expect(result?.team?.events).toHaveLength(1);
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+  const current = receive(p, remote);
+  remote.parts[0].cut = 3;
+  row.cut = 4;
+  await expect(run(current)).rejects.toThrow(/both the tracker and Sheets/);
+  row.cut = 2;
+  row.name = 'Replaced';
+  await expect(run(current)).rejects.toThrow(/label/);
+  row.revision = 'bad';
+  await expect(run(current)).rejects.toThrow(/revision/);
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+});
+
+it('previews divergent legacy reports before import and catches edits immediately after a fresh publish', async () => {
+  const { snapshot } = await import('./production');
+  const { reportSeed, syncReport, reportPreview } = await import('./teamReport');
+  const p = preparedProject();
+  p.teamSheetId = 'g'.repeat(30);
+  p.teamBase = snapshot(p);
+  const link = { spreadsheetId: p.teamSheetId, url: 'sheet#gid=99', publication: 'new' };
+  const published = reportSeed(p, link);
+  const report = { ...link, rows: [{ ...published.rows[0], notes: 'Changed', cut: 2 }] };
+  api.googleReport = vi.fn().mockResolvedValue(report);
+  api.productionRead = vi.fn().mockResolvedValue({ head: 'one', assembly: p.teamBase });
+  api.productionWrite = vi.fn().mockResolvedValue({ head: 'two' });
+  expect((await syncReport(api, p, () => true))?.message).toContain('Preview edits');
+  expect(reportPreview(p, report).changes).toHaveLength(1);
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  p.reportSeed = published;
+  const accepted = await syncReport(api, p, () => true);
+  expect(accepted?.team?.parts[0]).toMatchObject({ notes: 'Changed', cut: 2 });
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+});
+
+it('batches ongoing GitHub cuts for five minutes by default', async () => {
+  vi.useFakeTimers();
+  const p = preparedProject();
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  let remote: Awaited<ReturnType<Bridge['productionRead']>> = { head: null };
+  api.productionRead = vi.fn(async () => structuredClone(remote));
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, assembly) => {
+    remote = { head: 'published', assembly: structuredClone(assembly) };
+    return { head: 'published' };
+  });
+  await render(p);
+  await click('.team-button');
+  await named('Share on GitHub');
+  await click('[data-page="tracker"]');
+  await click('.part-data-row');
+  await click('[aria-label="Increase cut quantity"]');
+  const advance = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  await advance(200000);
+  await click('[aria-label="Increase cut quantity"]');
+  await advance(99999);
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(api.productionWrite).toHaveBeenCalledTimes(2);
+  expect(remote.assembly?.parts[0].cut).toBe(3);
+});
+
+it('changes the live team check interval and batches edits independently', async () => {
+  vi.useFakeTimers();
+  const p = preparedProject();
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  let remote: Awaited<ReturnType<Bridge['productionRead']>> = { head: null };
+  api.productionRead = vi.fn(async () => structuredClone(remote));
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, assembly) => {
+    remote = { head: 'published', assembly: structuredClone(assembly) };
+    return { head: 'published' };
+  });
+  await render(p);
+  await click('.team-button');
+  await named('Share on GitHub');
+  await click('[data-page="settings"]');
+  const interval = host.querySelector('[aria-label="Team sync check interval"]')!;
+  const delay = host.querySelector('[aria-label="Team sync edit delay"]')!;
+  expect(interval.querySelector('.active')?.textContent).toBe('5 min');
+  expect(delay.querySelector('.active')?.textContent).toBe('5 min');
+  await named('15 s', interval);
+  await named('30 s', delay);
+  expect(localStorage.getItem('cutpilot.team.pollMs')).toBe('15000');
+  expect(localStorage.getItem('cutpilot.team.delayMs')).toBe('30000');
+  vi.mocked(api.productionRead).mockClear();
+  const advance = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  await advance(14999);
+  expect(api.productionRead).not.toHaveBeenCalled();
+  await advance(1);
+  expect(api.productionRead).toHaveBeenCalledOnce();
+  await click('[data-page="tracker"]');
+  await click('.part-data-row');
+  await click('[aria-label="Increase cut quantity"]');
+  await advance(29999);
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(api.productionWrite).toHaveBeenCalledTimes(2);
+});
+
+it('shares only the pasted Sheets ID and includes prepared STEP files by default', async () => {
   const p = preparedProject(),
     id = 'Y'.repeat(36);
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
@@ -948,14 +1148,62 @@ it('shares only the pasted Sheets ID and includes STEP files only when checked',
   expect(host.querySelector<HTMLButtonElement>('.team-dialog .primary')?.disabled).toBe(true);
   await enter(link, url);
   const toggle = host.querySelector<HTMLInputElement>('.team-dialog input[type=checkbox]')!;
-  expect(toggle.checked).toBe(false);
-  await click('.team-dialog input[type=checkbox]');
+  expect(toggle.checked).toBe(true);
   await named('Share on GitHub');
   const args = vi.mocked(api.productionWrite).mock.calls[0];
   expect(args.slice(3)).toEqual([id, true]);
   expect(JSON.stringify(args)).not.toContain('resourcekey');
   await click('.sheet-trigger');
   expect(host.querySelector('.tracker-connection')?.textContent).toContain('Open spreadsheet');
+});
+it('remembers STEP opt-out across syncs and skips a teammate’s matching upload on retry', async () => {
+  const p = preparedProject();
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  let remote: Awaited<ReturnType<Bridge['productionRead']>> = { head: null, stepBytes: 500 };
+  api.productionRead = vi.fn(async () => structuredClone(remote));
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, assembly, _sheet, step) => {
+    if (step) {
+      remote = { ...remote, head: 'teammate', stepShared: true, stepBytes: undefined };
+      return { conflict: true };
+    }
+    remote = { ...remote, assembly: structuredClone(assembly), head: 'first' };
+    return { head: 'first' };
+  });
+  await render(p);
+  const checkbox = '.team-dialog input[type=checkbox]';
+  await click('.team-button');
+  await click(checkbox);
+  await named('Share on GitHub');
+  expect(api.productionWrite).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.productionWrite).mock.calls[0][4]).toBe(false);
+  await click('.team-button');
+  expect(host.querySelector<HTMLInputElement>(checkbox)?.checked).toBe(false);
+  await click(checkbox);
+  await named('Close', host.querySelector('.team-dialog')!);
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(vi.mocked(api.productionWrite).mock.calls[1][4]).toBe(true);
+  await click('.team-button');
+  expect(host.querySelector('.team-dialog')?.textContent).toContain('team already has this CAD version');
+  await named('Sync now');
+  expect(api.productionWrite).toHaveBeenCalledTimes(2);
+});
+it('joins an identical first share that arrived while the dialog was open without uploading again', async () => {
+  const p = preparedProject();
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  let remote: Awaited<ReturnType<Bridge['productionRead']>> = { head: null, stepBytes: 500 };
+  api.productionRead = vi.fn(async () => structuredClone(remote));
+  api.productionWrite = vi.fn();
+  await render(p);
+  await click('.team-button');
+  const { snapshot } = await import('./production');
+  remote = { head: 'teammate', stepShared: true, assembly: { ...snapshot(p), updatedAt: 'now' } };
+  await named('Share on GitHub');
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  expect(host.querySelector('.team-dialog')).toBeNull();
+  await click('.team-button');
+  expect(host.querySelector('.team-dialog')?.textContent).toContain('Sync now');
 });
 it.each([true, false])(
   'only switches a live Sheet to reports after pending edits clear (pending %s)',
