@@ -3,10 +3,12 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { OAuth2Client, CodeChallengeMethod } = require('google-auth-library');
+const { desktopClient } = require('./google-client.cjs');
 const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 
 class GoogleAccount {
   constructor(directory, safeStorage, openExternal, options = {}) {
+    this.resolveClient = options.resolveClient;
     this.file = path.join(directory, 'google-account.enc');
     this.safeStorage = safeStorage;
     this.openExternal = openExternal;
@@ -42,26 +44,30 @@ class GoogleAccount {
     return { configured: !!d.client, signedIn: !!d.tokens?.refresh_token, email: d.email || '' };
   }
   async configure(json) {
-    const client = json?.installed;
-    if (
-      !client ||
-      typeof client.client_id !== 'string' ||
-      !client.client_id.endsWith('.apps.googleusercontent.com') ||
-      (client.client_secret !== undefined && typeof client.client_secret !== 'string')
-    )
-      throw new Error('Select the Google OAuth JSON for a Desktop app, not a web app or service account.');
+    const client = desktopClient(json);
     this.cancel?.();
     this.oauth = null;
-    const next = { client: { client_id: client.client_id, client_secret: client.client_secret || '' } };
+    const next = { client };
     await this.persist(next);
     this.data = next;
     return this.status();
   }
   async signIn() {
     const d = await this.load();
-    if (!d.client) throw new Error('Configure Google sign-in in Settings first.');
     if (this.cancel) throw new Error('Google sign-in is already open.');
     if (!this.safeStorage.isEncryptionAvailable()) throw new Error('Secure account storage is unavailable.');
+    let credentials = d.client;
+    if (!credentials) {
+      if (!this.resolveClient) throw new Error('Configure Google sign-in in Settings first.');
+      const controller = new AbortController();
+      this.cancel = () => controller.abort();
+      try {
+        credentials = await this.resolveClient(controller.signal);
+        if (controller.signal.aborted) throw new Error('Google sign-in cancelled.');
+      } finally {
+        this.cancel = null;
+      }
+    }
     const state = crypto.randomBytes(32).toString('base64url');
     let resolveCode,
       rejectCode,
@@ -117,7 +123,7 @@ class GoogleAccount {
         server.listen(0, '127.0.0.1', resolve);
       });
       const redirect = `http://127.0.0.1:${server.address().port}/oauth2callback`;
-      const client = new this.OAuthClient(d.client.client_id, d.client.client_secret, redirect);
+      const client = new this.OAuthClient(credentials.client_id, credentials.client_secret, redirect);
       const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
       const url = client.generateAuthUrl({
         access_type: 'offline',
@@ -143,7 +149,12 @@ class GoogleAccount {
       if (!response.ok) throw new Error('Could not read the signed-in Google account.');
       const user = await response.json();
       if (cancelled) throw new Error('Google sign-in cancelled.');
-      const next = { client: d.client, tokens, email: user.email || '' };
+      const next = {
+        client: credentials,
+        team: d.team || !d.client,
+        tokens,
+        email: user.email || '',
+      };
       await this.persist(next);
       this.data = next;
       this.oauth = client;
@@ -155,7 +166,7 @@ class GoogleAccount {
   async signOut() {
     this.cancel?.();
     const d = await this.load();
-    this.data = { client: d.client };
+    this.data = d.team ? {} : { client: d.client };
     this.oauth = null;
     await this.persist();
     return this.status();

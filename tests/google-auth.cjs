@@ -101,3 +101,79 @@ test('missing secure storage prevents credential persistence', async () => {
     await assert.rejects(account.configure(client), /Secure account storage/);
   });
 });
+
+const { teamClient, desktopClient } = require('../electron/google-client.cjs');
+test('team lookup checks private repository identity and never forwards GitHub credentials to assets', async () => {
+  const account = { token: async () => 'test-token' };
+  const { signal } = new AbortController();
+  for (const info of [{ id: 1501256344, private: false }, { id: 123, private: true }]) {
+    let requests = 0;
+    await assert.rejects(teamClient(account, signal, async () => {
+      requests++;
+      return Response.json(info);
+    }), /Could not verify/);
+    assert.equal(requests, 1);
+  }
+  for (const host of ['release-assets.githubusercontent.com', 'example.com']) {
+    const calls = [];
+    const download = async (url, options) => {
+      calls.push([new URL(url).hostname, options.headers?.Authorization, options.redirect]);
+      if (calls.length === 1) return Response.json({ id: 1501256344, private: true });
+      if (calls.length === 2) return Response.redirect('https://' + host + '/private-path', 302);
+      return Response.json(client); // valid format, wrong checksum
+    };
+    await assert.rejects(teamClient(account, signal, download), /Could not verify/);
+    assert.deepEqual(calls.slice(0, 2), [
+      ['api.github.com', 'Bearer test-token', 'error'],
+      ['api.github.com', 'Bearer test-token', 'manual'],
+    ]);
+    assert.deepEqual(calls.slice(2), host === 'example.com' ? [] : [[host, undefined, 'error']]);
+  }
+  assert.deepEqual(desktopClient({ installed: { ...client.installed, tokens: {}, token_uri: 'unsafe' } }), client.installed);
+});
+
+test('team setup happens on demand, survives restart and clears on Google sign-out', async () => {
+  let lookups = 0;
+  await withAccount(async (account, dir) => {
+    account.resolveClient = async () => {
+      lookups++;
+      return client.installed;
+    };
+    assert.equal((await account.status()).configured, false);
+    assert.equal(lookups, 0);
+    assert.deepEqual(await account.signIn(), { configured: true, signedIn: true, email: 'tester@example.com' });
+    assert.equal(lookups, 1);
+    const file = await fs.readFile(path.join(dir, 'google-account.enc'), 'utf8');
+    assert(!file.includes('client-value') && !file.includes('refresh-value'));
+    const reopened = new GoogleAccount(dir, secure, () => {}, { OAuthClient: FakeOAuth });
+    assert.equal(await reopened.accessToken(), 'refreshed-access-value');
+    assert.deepEqual(await reopened.signOut(), { configured: false, signedIn: false, email: '' });
+    assert.deepEqual(await fs.readdir(dir), ['google-account.enc']);
+    assert.deepEqual(await reopened.load(), {});
+  }, async (authUrl) => {
+    const auth = new URL(authUrl);
+    const redirect = new URL(auth.searchParams.get('redirect_uri'));
+    redirect.searchParams.set('code', 'valid-code');
+    redirect.searchParams.set('state', auth.searchParams.get('state'));
+    await fetch(redirect);
+  });
+});
+
+test('cancelled team setup leaves no credentials and imported clients bypass the lookup', async () => {
+  await withAccount(async (account, dir) => {
+    let lookups = 0;
+    account.resolveClient = async (signal) => {
+      lookups++;
+      account.cancel();
+      assert(signal.aborted);
+      return client.installed;
+    };
+    await assert.rejects(account.signIn(), /cancelled/);
+    assert.deepEqual(await fs.readdir(dir), []);
+    await account.configure(client);
+    account.openExternal = async () => account.cancel();
+    await assert.rejects(account.signIn(), /cancelled/);
+    assert.equal(lookups, 1);
+    assert.equal((await account.signOut()).configured, true);
+  });
+});

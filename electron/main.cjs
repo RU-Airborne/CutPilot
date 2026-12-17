@@ -1,5 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, safeStorage } = require('electron');
 const { GoogleAccount } = require('./google-auth.cjs');
+const { teamClient } = require('./google-client.cjs');
 const { GoogleSheets } = require('./google-sheets.cjs');
 const { GitHubAccount } = require('./github-auth.cjs');
 const { GitHub, checkoutSource, linkValid, repository } = require('./github.cjs');
@@ -151,9 +152,11 @@ function register(channel, fn) {
 }
 if (primary)
   app.whenReady().then(() => {
-    googleAccount = new GoogleAccount(app.getPath('userData'), safeStorage, (url) => shell.openExternal(url));
-    const sheets = new GoogleSheets((route, options) => googleAccount.request(route, options));
     const githubAccount = new GitHubAccount(app.getPath('userData'), safeStorage);
+    googleAccount = new GoogleAccount(app.getPath('userData'), safeStorage, (url) => shell.openExternal(url), {
+      resolveClient: (signal) => teamClient(githubAccount, signal),
+    });
+    const sheets = new GoogleSheets((route, options) => googleAccount.request(route, options));
     const github = new GitHub(githubAccount, app.getPath('userData'));
     const production = new (require('./production.cjs').Production)(github);
     register('production-read', (source) => production.read(source));

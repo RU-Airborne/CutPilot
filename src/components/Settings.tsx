@@ -176,6 +176,7 @@ export default function Settings({
         <section className="setupsection google-settings">
           <GoogleSetup
             account={account}
+            githubSignedIn={github.signedIn}
             onConfigure={onGoogleConfigure}
             onSignIn={onGoogleSignIn}
             onSignOut={onGoogleSignOut}

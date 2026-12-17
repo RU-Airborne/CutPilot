@@ -12,7 +12,7 @@ using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
-[assembly: AssemblyFileVersion("0.5.0.0")]
+[assembly: AssemblyFileVersion("0.5.1.0")]
 class SolidWorksBridge
 {
     static Assembly interop;

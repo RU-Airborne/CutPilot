@@ -15,6 +15,7 @@ import { FilterBar } from './FilterBar';
 
 type Props = {
   account: GoogleStatus;
+  githubSignedIn?: boolean;
   onConfigure: () => void;
   onSignIn: () => void;
   onSignOut?: () => void;
@@ -22,7 +23,15 @@ type Props = {
   compact?: boolean;
 };
 
-export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut, onHelp, compact }: Props) {
+export default function GoogleSetup({
+  account,
+  githubSignedIn,
+  onConfigure,
+  onSignIn,
+  onSignOut,
+  onHelp,
+  compact,
+}: Props) {
   const [guide, setGuide] = useState(false);
   const [role, setRole] = useState<'join' | 'setup'>('join');
   const heading = useRef<HTMLDivElement>(null);
@@ -34,6 +43,7 @@ export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut,
       });
   }, [guide, compact]);
   const { configured, signedIn, email } = account;
+  const canSignIn = configured || githubSignedIn;
   const stepLink = (label: string, path: string) => (
     <button className="guide-link" onClick={() => onHelp('https://console.cloud.google.com/' + path)}>
       {label}
@@ -57,9 +67,11 @@ export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut,
                 {email || 'Signed in'}
               </>
             ) : configured ? (
-              'Client ready. Sign in with your Google account.'
+              'Sign in with the account that has access to your spreadsheet.'
+            ) : githubSignedIn ? (
+              'RU Airborne members can use GitHub to load the team’s Google setup.'
             ) : (
-              'Choose your team’s client JSON to enable Google sign-in.'
+              'RU Airborne members can sign in to GitHub first to skip the JSON file.'
             )}
           </div>
         </div>
@@ -69,7 +81,7 @@ export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut,
             Setup guide
             <ChevronDown size={13} />
           </button>
-          {(!configured || !compact) && (
+          {(!canSignIn || (guide && !compact)) && (
             <button className={!configured ? 'primary' : ''} onClick={onConfigure}>
               <FileJson size={15} />
               {configured ? 'Change client…' : 'Choose client JSON…'}
@@ -82,7 +94,7 @@ export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut,
                   Sign out
                 </button>
               )
-            : configured && (
+            : canSignIn && (
                 <button className="primary" onClick={onSignIn}>
                   <LogIn size={15} />
                   Sign in with Google
@@ -103,18 +115,21 @@ export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut,
           />
           {role === 'join' ? (
             <ol>
+              {!configured && (
+                <li>
+                  <strong>Connect your team</strong>
+                  <p>
+                    RU Airborne members need GitHub access to CutPilot-Config. Sign in to GitHub in Settings,
+                    then choose <b>Sign in with Google</b>. CutPilot retrieves the team setup automatically.
+                    Other teams can choose a desktop client JSON in Settings.
+                  </p>
+                </li>
+              )}
               <li>
-                <strong>Get the client file</strong>
+                <strong>{signedIn ? 'Check spreadsheet access' : 'Sign in on this computer'}</strong>
                 <p>
-                  Ask your team lead for the CutPilot desktop client JSON and access to the team spreadsheet.
-                  If the team has no client file yet, see <b>Set up for a team</b>.
-                </p>
-              </li>
-              <li>
-                <strong>Sign in on this computer</strong>
-                <p>
-                  Choose the JSON file, then sign in with the Google account that has spreadsheet access.
-                  Approve the requested permissions in your browser.
+                  Use the Google account that has access to your spreadsheet. To update the tracker, ask
+                  the owner for Editor access.
                 </p>
               </li>
               <li>
@@ -159,8 +174,8 @@ export default function GoogleSetup({ account, onConfigure, onSignIn, onSignOut,
               <li>
                 <strong>Create a desktop client</strong>
                 <p>
-                  In Clients, choose Create client → Desktop app. Name it CutPilot and download the JSON. Give
-                  it to teammates through a private channel. Keep it out of Git.
+                  For a separate Google project, choose Clients → Create client → Desktop app and download
+                  the JSON. Share it privately with your team.
                 </p>
                 {stepLink('OAuth clients', 'auth/clients')}
               </li>

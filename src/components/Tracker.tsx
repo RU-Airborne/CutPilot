@@ -47,6 +47,7 @@ interface Props {
   run: (label: string, work: () => Promise<void>) => Promise<void>;
   onNotice: (message: string) => void;
   account: GoogleStatus;
+  githubSignedIn?: boolean;
   onAccount: (account: GoogleStatus) => void;
   onSnapshot: (snapshot: SheetSnapshot, metadata?: boolean) => void;
   sync: () => Promise<boolean>;
@@ -195,6 +196,7 @@ export default function Tracker({
   run,
   onNotice,
   account,
+  githubSignedIn,
   onAccount,
   onSnapshot,
   sync,
@@ -473,6 +475,7 @@ export default function Tracker({
               <GoogleSetup
                 compact
                 account={account}
+                githubSignedIn={githubSignedIn}
                 onConfigure={() =>
                   void sheetAction('Choosing client…', async () => onAccount(await api().googleConfigure()))
                 }

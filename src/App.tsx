@@ -604,6 +604,7 @@ export default function App() {
       run={action}
       onNotice={setNotice}
       account={account}
+      githubSignedIn={githubAccount.signedIn}
       onAccount={setAccount}
       onSnapshot={sheetSnapshot}
       onSheetDraft={(url) => setSheetDraft({ identity: sourceIdentity(project), url })}

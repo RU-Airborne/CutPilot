@@ -1272,7 +1272,7 @@ it('keeps the selected part in place while connecting Sheets and restores focus 
   expect(host.querySelector('dialog.sheet-dialog')).toBeNull();
   await click('[data-page="settings"]');
   await named('Setup guide');
-  expect(host.querySelector('.sheets-guide')?.textContent).toContain('Get the client file');
+  expect(host.querySelector('.sheets-guide')?.textContent).toContain('Check spreadsheet access');
   await named('Set up for a team');
   expect(host.querySelector('.sheets-guide')?.textContent).toContain('Create a desktop client');
 });
@@ -1432,4 +1432,19 @@ it('accepts a signed-in SolidLocker handoff with the exact branch and path', asy
   expect(api.githubPrepare).toHaveBeenCalledWith(selection);
   expect(host.querySelector('.github-dialog')).toBeNull();
   expect(host.querySelector('[data-testid="viewer"]')?.getAttribute('data-parts')).toBe('2');
+});
+
+it.each(['settings', 'tracker'])('offers Google sign-in without JSON from %s after GitHub sign-in', async (page) => {
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  api.googleConfigure = vi.fn();
+  api.googleSignIn = vi.fn().mockResolvedValue({ configured: true, signedIn: true, email: 'test@example.com' });
+  await render(project());
+  await click('[data-page="' + page + '"]');
+  if (page === 'tracker') await click('.sheet-trigger');
+  const setup = host.querySelector('.sheets-setup')!;
+  expect(setup.textContent).not.toContain('Choose client JSON');
+  await named('Sign in with Google', setup);
+  expect(api.googleSignIn).toHaveBeenCalledOnce();
+  expect(api.googleConfigure).not.toHaveBeenCalled();
+  expect(setup.textContent).toContain('test@example.com');
 });
