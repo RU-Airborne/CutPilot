@@ -1,0 +1,167 @@
+const { repository, linkValid, bytes } = require('./github.cjs');
+const steps = require('./step-bundle.cjs');
+const { readFile } = require('node:fs/promises');
+const { join } = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
+const branch = 'cutpilot-data',
+  file = 'production.json',
+  limit = 8 * 1024 * 1024;
+const hash = /^[a-f0-9]{40}$/;
+function same(a, b) {
+  return (
+    a.branch === b.branch && a.assembly === b.assembly && (a.configuration || '') === (b.configuration || '')
+  );
+}
+function selection(source) {
+  linkValid(source);
+  if (source.branch === branch) throw new Error('Choose a CAD branch.');
+  return repository(source.repository).toLowerCase();
+}
+function checkDocument(data, repo) {
+  if (
+    data?.version !== 1 ||
+    data.repository !== repo ||
+    !Array.isArray(data.assemblies) ||
+    data.assemblies.some(
+      (a) => !a || !Array.isArray(a.parts) || typeof a.branch !== 'string' || typeof a.assembly !== 'string'
+    ) ||
+    (data.steps !== undefined &&
+      (!data.steps ||
+        typeof data.steps !== 'object' ||
+        Array.isArray(data.steps) ||
+        Object.entries(data.steps).some(
+          ([k, v]) => !/^[a-f0-9]{64}$/.test(k) || typeof v !== 'string' || !hash.test(v)
+        ))) ||
+    (data.spreadsheetId !== undefined &&
+      (typeof data.spreadsheetId !== 'string' || !/^[\w-]{20,150}$/.test(data.spreadsheetId)))
+  )
+    throw new Error('Unrecognized CutPilot data. The branch was left untouched.');
+  return data;
+}
+// The caller merges from exactly this head. Never write on a stale read,
+// even when the other commit touched a different assembly.
+class Production {
+  constructor(github) {
+    this.github = github;
+    this.cache = new Map();
+  }
+  async load(repo) {
+    let ref;
+    try {
+      ref = await this.github.json('/repos/' + repo + '/git/ref/heads/' + branch);
+    } catch (e) {
+      if (e.status !== 404) throw e;
+      return { head: null, data: { version: 1, repository: repo, assemblies: [] } };
+    }
+    const head = ref.object?.sha;
+    if (!hash.test(head)) throw new Error('Invalid tracking branch.');
+    if (this.cache.get(repo)?.head === head) return this.cache.get(repo);
+    const response = await this.github.request('/repos/' + repo + '/contents/' + file + '?ref=' + head, {
+      headers: { Accept: 'application/vnd.github.raw+json' },
+    });
+    const data = checkDocument(JSON.parse((await bytes(response, limit)).toString('utf8')), repo);
+    // Inspect the exact parent once per head. Never replace a team's own README,
+    // even if it has a different case or extension. Skip incomplete listings.
+    const root = await this.github.json('/repos/' + repo + '/contents?ref=' + head).catch(() => null);
+    const needsReadme =
+      Array.isArray(root) &&
+      root.length < 1000 &&
+      root.some((f) => f.name === file) &&
+      !root.some((f) => /^readme(?:\.|$)/i.test(f.name));
+    const result = { head, data, needsReadme };
+    this.cache.set(repo, result);
+    if (this.cache.size > 8) this.cache.delete(this.cache.keys().next().value);
+    return result;
+  }
+  async read(source) {
+    const { head, data, needsReadme } = await this.load(selection(source));
+    const rows = data.assemblies.filter((a) => same(a, source));
+    if (rows.length > 1) throw new Error('Duplicate assembly in shared tracking data.');
+    const children = data.assemblies.filter(
+      (a) =>
+        a.branch === source.branch &&
+        a.assembly !== source.assembly &&
+        (source.assemblyFiles?.includes(a.assembly) ||
+          (Array.isArray(a.subassemblies) && a.subassemblies.some((ref) => ref?.path === source.assembly)))
+    );
+    return {
+      head,
+      needsReadme,
+      assembly: rows[0],
+      children,
+      spreadsheetId: data.spreadsheetId,
+      ...(await steps.status(this.github.directory, source, data)),
+    };
+  }
+  async write(source, expected, assembly, spreadsheetId, includeStep = false) {
+    const repo = selection(source),
+      base = '/repos/' + repo;
+    if (!same(source, assembly) || !hash.test(assembly.commit) || !assembly.parts?.length)
+      throw new Error('Invalid shared assembly.');
+    const { head, data, needsReadme } = await this.load(repo);
+    if (expected !== head) return { conflict: true };
+    // A client with old CAD must not replace a teammate's newer revision.
+    const cad = await this.github.json(base + '/branches/' + encodeURIComponent(source.branch));
+    if (cad.commit?.sha !== assembly.commit)
+      throw new Error('Check for CAD updates before sharing. Your edits are saved locally.');
+    const readmeOnly =
+      needsReadme &&
+      !includeStep &&
+      (data.spreadsheetId || spreadsheetId) === data.spreadsheetId &&
+      isDeepStrictEqual(
+        data.assemblies.find((a) => same(a, assembly)),
+        assembly
+      );
+    const next = readmeOnly
+      ? data
+      : checkDocument(
+          {
+            ...data,
+            spreadsheetId: data.spreadsheetId || spreadsheetId,
+            assemblies: [...data.assemblies.filter((a) => !same(a, assembly)), assembly],
+          },
+          repo
+        );
+    const send = async (route, body, method = 'POST') =>
+      (
+        await this.github.request(base + route, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      ).json();
+    const parent = head ? await this.github.json(base + '/git/commits/' + head) : null;
+    if (head && !hash.test(parent?.tree?.sha)) throw new Error('Cannot verify tracking history.');
+    const entries = [];
+    if (includeStep === true) {
+      const { key, entry } = await steps.upload(this.github, source, assembly.commit, send);
+      next.steps = { ...data.steps, [key]: entry.sha };
+      entries.push(entry);
+    }
+    if (!readmeOnly) {
+      const content = JSON.stringify(next) + '\n';
+      if (Buffer.byteLength(content) > limit) throw new Error('Shared tracking data exceeds 8 MB.');
+      entries.unshift({ path: file, mode: '100644', type: 'blob', content });
+    }
+    if (!head || needsReadme) {
+      const content = await readFile(join(__dirname, 'cutpilot-data.md'), 'utf8');
+      entries.push({ path: 'README.md', mode: '100644', type: 'blob', content });
+    }
+    const tree = await send('/git/trees', { base_tree: parent?.tree?.sha, tree: entries });
+    const message = readmeOnly
+      ? '[via CutPilot] Add tracking branch README'
+      : '[via CutPilot] Update cutting progress for ' + source.assembly;
+    const commit = await send('/git/commits', { message, tree: tree.sha, parents: head ? [head] : [] });
+    if (!hash.test(commit.sha)) throw new Error('Invalid tracking commit.');
+    try {
+      if (head) await send('/git/refs/heads/' + branch, { sha: commit.sha, force: false }, 'PATCH');
+      else await send('/git/refs', { ref: 'refs/heads/' + branch, sha: commit.sha });
+    } catch (e) {
+      if ([409, 422].includes(e.status) && (await this.load(repo)).head !== head) return { conflict: true };
+      throw e;
+    }
+    this.cache.set(repo, { head: commit.sha, data: next, needsReadme: false });
+    return { head: commit.sha };
+  }
+}
+module.exports = { Production };

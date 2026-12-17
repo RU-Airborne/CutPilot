@@ -1,0 +1,143 @@
+/* Adapted directly from SolidLocker's styles/glass.css and styles/topbar.css.
+   Retains the tinted glass, top-left light, modal frost and settings control.
+   Controls use restrained borders and focus indicators. */
+.app {
+  background: radial-gradient(
+    130% 80% at 4% -8%,
+    color-mix(in srgb, var(--accent) 18%, transparent),
+    transparent 58%
+  );
+}
+.ghbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 85%, transparent),
+    color-mix(in srgb, var(--accent) 45%, transparent) 28%,
+    color-mix(in srgb, var(--accent) 12%, transparent) 70%,
+    transparent
+  );
+}
+.ghbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--headbg) calc(var(--glass-tint) * 0.95), transparent);
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.6)) saturate(130%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.6)) saturate(130%);
+}
+.parts-panel,
+.inspector,
+.viewer,
+.export-card,
+.handoff-card,
+.cutting-files,
+.tracker-queue {
+  background: color-mix(in srgb, var(--headbg) calc(var(--glass-tint) * 0.76), transparent);
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.55)) saturate(125%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.55)) saturate(125%);
+}
+.list-heading,
+.production-table th {
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+.search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  box-shadow: none;
+}
+.typefilter {
+  overflow: visible;
+  background: color-mix(in srgb, var(--headbg) calc(var(--glass-tint) * 0.64), transparent);
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.35));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.35));
+}
+.typefilter button:first-child {
+  border-top-left-radius: 5px;
+  border-bottom-left-radius: 5px;
+}
+.typefilter button:last-child {
+  border-top-right-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+.railitem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 40px;
+  padding: 0 1rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.railicon {
+  flex: none;
+  width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.railitem:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.railitem:hover .railicon {
+  color: var(--accent-bright);
+}
+.modal {
+  position: relative;
+  background-color: var(--menubg);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--headbg) 45%, transparent),
+    color-mix(in srgb, var(--headbg) 45%, transparent)
+  );
+  backdrop-filter: blur(calc(var(--glass-blur) * 1.85)) saturate(180%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.85)) saturate(180%);
+  border-color: var(--border);
+  border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
+}
+.modal-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(16px) saturate(115%);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: color-mix(in srgb, var(--muted) 40%, transparent);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--muted) 70%, transparent);
+}

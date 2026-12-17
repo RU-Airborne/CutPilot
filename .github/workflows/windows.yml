@@ -1,0 +1,102 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.event.created
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Sync CutPilot and SolidWorks bridge versions from the release tag
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Expected a tag like v0.5.0' }
+          $version = $Matches[1]
+          npm pkg set "version=$version"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not set the app version' }
+          $bridge = 'native/SolidWorksBridge.cs'
+          $attribute = 'AssemblyFileVersion("{0}.0")' -f $version
+          (Get-Content $bridge -Raw) -replace 'AssemblyFileVersion\("[^"]+"\)', $attribute |
+            Set-Content $bridge -NoNewline -Encoding utf8
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts &&
+            node node_modules/electron/install.js &&
+            python -m pip install -r backend/requirements.txt pyinstaller==6.22.3 pypdf==7.1.1 svgpathtools==1.8.0 pymupdf==1.28.2
+      - name: Test geometry, scale and production state
+        run: |
+          python -m unittest discover -s tests -v &&
+            python scripts/smoke_worker.py &&
+            pnpm test &&
+            pnpm build
+      - name: Build SolidWorks bridge
+        run: ./scripts/build-solidworks.ps1
+      - name: Verify Windows interface fonts
+        run: pnpm exec electron scripts/check-windows-fonts.cjs
+      - uses: actions/checkout@v4
+        with:
+          repository: RU-Airborne/BalsaNest
+          ref: 90ae59f3061701c9cf5aab8f037fb5cfb9d84df8
+          path: external/balsanest
+          persist-credentials: false
+      - name: Verify PDF importer compatibility
+        run: python scripts/check_balsanest.py external/balsanest
+      - name: Freeze local CAD engine
+        run: python -m PyInstaller --noconfirm --clean --onedir --name cutpilot-cad --paths . --add-data "backend/tracker-format.json:backend" --collect-all OCP --collect-all cadquery --distpath backend-dist --workpath backend-build backend/worker.py
+      - name: Test bundled engine
+        run: python scripts/smoke_worker.py backend-dist/cutpilot-cad/cutpilot-cad.exe
+      - name: Build Windows x64 Setup
+        run: pnpm exec electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Install and launch Setup on the runner
+        id: setup
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $installer = Get-Item "release/CutPilot-$version-Setup.exe"
+          if ($installer.VersionInfo.FileVersion -ne $version) { throw 'Wrong Setup version' }
+          $target = Join-Path $env:RUNNER_TEMP 'CutPilot'
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', '/currentuser', "/D=$target" -WindowStyle Hidden -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Setup failed with exit code $($install.ExitCode)" }
+          $exe = Get-Item "$target/CutPilot.exe"
+          if ($exe.VersionInfo.FileVersion -ne $version) { throw 'Wrong installed app version' }
+          $bridge = Get-Item "$target/resources/solidworks/cutpilot-solidworks.exe"
+          if ($bridge.VersionInfo.FileVersion -ne "$version.0") { throw 'Wrong SolidWorks bridge version' }
+          & $bridge.FullName --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Installed SolidWorks bridge failed' }
+          python scripts/smoke_worker.py "$target/resources/cad/cutpilot-cad.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed CAD engine failed' }
+          $desktop = Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 5
+          if ($desktop.HasExited) { throw 'CutPilot exited during startup' }
+          [void]$desktop.CloseMainWindow()
+          "installer=$($installer.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Create draft GitHub release with Setup only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER: ${{ steps.setup.outputs.installer }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" "$env:INSTALLER" --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "CutPilot $env:GITHUB_REF_NAME" --generate-notes

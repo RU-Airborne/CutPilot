@@ -1,0 +1,391 @@
+/* Reused from SolidLocker, GPL-3.0. */
+
+.modal {
+  position: relative;
+  background-color: var(--menubg);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--headbg) 45%, transparent),
+    color-mix(in srgb, var(--headbg) 45%, transparent)
+  );
+  backdrop-filter: blur(calc(var(--glass-blur) * 1.85)) saturate(180%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.85)) saturate(180%);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  border-radius: 14px;
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.5),
+    0 0 60px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+/* Native dialog equivalent of SolidLocker's .modal-backdrop::before. */
+.modal::backdrop {
+  background: rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(16px) saturate(115%);
+  -webkit-backdrop-filter: blur(16px) saturate(115%);
+}
+
+.modal button {
+  transition:
+    box-shadow 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.modal button:not(.primary):not(.danger):not(.setup-primary):not(:disabled):hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0 16px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.modal .primary:not(:disabled):hover,
+.modal .setup-primary:not(:disabled):hover {
+  filter: brightness(1.1);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent),
+    0 0 22px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.app {
+  position: relative;
+  background: radial-gradient(
+    130% 80% at 4% -8%,
+    color-mix(in srgb, var(--accent) 30%, transparent),
+    transparent 58%
+  );
+}
+
+.ghbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 85%, transparent),
+    color-mix(in srgb, var(--accent) 45%, transparent) 28%,
+    color-mix(in srgb, var(--accent) 12%, transparent) 70%,
+    transparent
+  );
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.barbtn {
+  transition:
+    box-shadow 0.16s ease,
+    background-color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.barbtn:hover:not(:disabled) {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.barbtn.attention {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.barbtn.attention:hover:not(:disabled) {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent),
+    0 0 26px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barbtn,
+  .filerow,
+  .lockitem {
+    transition: none;
+  }
+}
+
+@keyframes dropunfold {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes glassrise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.barbtn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.barbtn.attention:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.gselect.branchselect .gselect-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.railpane {
+  background: color-mix(in srgb, var(--headbg) calc(var(--glass-tint) * 0.95), transparent);
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.6)) saturate(130%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.6)) saturate(130%);
+  border-right-color: color-mix(in srgb, var(--accent) 20%, var(--border));
+  transition:
+    width 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.navrail:hover .railpane,
+.navrail:has(:focus-visible) .railpane,
+.navrail.open .railpane {
+  background: color-mix(in srgb, var(--headbg) var(--glass-tint), transparent);
+  backdrop-filter: blur(calc(var(--glass-blur) * 1.4)) saturate(150%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.4)) saturate(150%);
+  box-shadow:
+    10px 0 40px rgba(0, 0, 0, 0.4),
+    0 0 40px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.railitem {
+  transition:
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.railitem:hover {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.railaccount:hover {
+  background: none;
+  box-shadow: none;
+}
+
+.railitem.active::before {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.railbadge {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .railpane,
+  .railitem {
+    transition: none;
+  }
+}
+
+.syncchip {
+  background: color-mix(in srgb, var(--headbg) calc(var(--drop-tint) * 0.7), transparent);
+  backdrop-filter: blur(var(--drop-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--drop-blur)) saturate(180%);
+  transition:
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.syncchip:hover,
+.syncchip[aria-expanded='true'] {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0 16px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.syncchip.tone-ok .syncmark {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--success) 70%, transparent));
+}
+
+.syncchip.tone-warn .syncmark {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--warning) 70%, transparent));
+}
+
+.syncchip.tone-bad .syncmark {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--error) 70%, transparent));
+}
+
+.syncpop {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--headbg) var(--drop-tint), transparent);
+  backdrop-filter: blur(calc(var(--drop-blur) * 1.25)) saturate(190%);
+  -webkit-backdrop-filter: blur(calc(var(--drop-blur) * 1.25)) saturate(190%);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.45),
+    0 0 34px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: dropunfold 0.14s ease-out;
+  transform-origin: top center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .syncchip {
+    transition: none;
+  }
+  .syncpop {
+    animation: none;
+  }
+}
+
+.gselect.branchselect {
+  border-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  padding: 0.1rem 0.35rem;
+  margin-left: -0.35rem;
+}
+
+.gselect.branchselect:hover:not(:disabled),
+.gselect.branchselect[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  backdrop-filter: blur(var(--drop-blur)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--drop-blur)) saturate(170%);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
+    0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.notice {
+  position: relative;
+  overflow: hidden;
+  margin: 0.55rem 0.9rem 0;
+  padding: 0.6rem 1rem 0.6rem 1.4rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--info) 42%, transparent);
+  background: color-mix(in srgb, var(--info) 14%, color-mix(in srgb, var(--headbg) 70%, transparent));
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.8)) saturate(140%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.8)) saturate(140%);
+  color: inherit;
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.28),
+    0 0 22px color-mix(in srgb, var(--info) 22%, transparent);
+  animation: noticein 0.2s ease-out;
+}
+
+.notice::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--info);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--info) 85%, transparent);
+}
+
+.notice.warn {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: color-mix(in srgb, var(--warning) 14%, color-mix(in srgb, var(--headbg) 70%, transparent));
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.28),
+    0 0 22px color-mix(in srgb, var(--warning) 26%, transparent);
+}
+
+.notice.warn::before {
+  background: var(--warning);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--warning) 85%, transparent);
+}
+
+.notice-ok {
+  padding: 0.25rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--info) 55%, transparent);
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.notice-ok:hover {
+  background: color-mix(in srgb, var(--info) 28%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--info) 50%, transparent);
+}
+
+.notice.warn .notice-ok {
+  color: inherit;
+  border-color: color-mix(in srgb, var(--warning) 60%, transparent);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+
+.notice.warn .notice-ok:hover {
+  background: color-mix(in srgb, var(--warning) 30%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--warning) 55%, transparent);
+}
+
+@keyframes noticein {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice {
+    animation: none;
+  }
+  .notice-ok {
+    transition: none;
+  }
+}
+
+.notice::before {
+  display: none;
+}
+
+.notice {
+  padding-left: 1rem;
+}
+
+.ghbar .brand,
+.ghbar .brandlogo {
+  overflow: visible;
+}
+
+.repopop {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--headbg) var(--drop-tint), transparent);
+  backdrop-filter: blur(calc(var(--drop-blur) * 1.7)) saturate(210%);
+  -webkit-backdrop-filter: blur(calc(var(--drop-blur) * 1.7)) saturate(210%);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.45),
+    0 0 34px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: dropunfold 0.14s ease-out;
+  transform-origin: top center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .repopop {
+    animation: none;
+  }
+}

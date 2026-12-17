@@ -1,0 +1,86 @@
+{
+  "name": "cutpilot",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Laser-cut preparation and assembly progress tracker",
+  "author": "Scaven X",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "desktop": "electron .",
+    "desktop:dev": "node scripts/dev-desktop.mjs",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run && node --test tests/google-sheets.cjs tests/google-auth.cjs tests/github.cjs tests/workspaces.cjs tests/production.cjs",
+    "test:cad": "python -m unittest discover -s tests -v",
+    "package:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "package:dir": "electron-builder --dir"
+  },
+  "dependencies": {
+    "google-auth-library": "^11.3.4",
+    "lucide-react": "^0.468.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "three": "^0.181.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.181.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "electron": "^40.0.0",
+    "electron-builder": "^26.0.0",
+    "jsdom": "^31.0.1",
+    "typescript": "^5.6.2",
+    "vite": "^6.4.0",
+    "vitest": "^3.2.0"
+  },
+  "build": {
+    "appId": "com.scavenx.cutpilot",
+    "productName": "CutPilot",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "backend/tracker-format.json",
+      "package.json",
+      "LICENSE",
+      "assets/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "backend-dist/cutpilot-cad",
+        "to": "cad"
+      },
+      {
+        "from": "native-dist",
+        "to": "solidworks"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "CutPilot-${version}-Setup.${ext}",
+      "differentialPackage": false,
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "include": "build/installer.nsh",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
+  }
+}

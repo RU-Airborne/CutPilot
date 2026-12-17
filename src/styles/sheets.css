@@ -1,0 +1,239 @@
+.sheets-account,
+.sheets-actions,
+.sheets-status,
+.sheet-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sheets-account {
+  flex-wrap: wrap;
+  scroll-margin-top: 28px;
+}
+.sheets-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  color: var(--success);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+.sheets-identity {
+  flex: 1 1 235px;
+  min-width: 0;
+}
+.sheets-status,
+.sheet-dialog header small {
+  font-size: 0.86rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.sheets-status {
+  gap: 6px;
+}
+.sheets-status svg {
+  color: var(--success);
+  flex: none;
+}
+.sheets-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sheets-actions button,
+.sheet-dialog button {
+  min-height: 34px;
+  font-size: 0.85rem;
+}
+.sheets-actions .guide-toggle svg:last-child {
+  transition: transform 0.2s ease;
+}
+.sheets-actions .guide-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.sheets-guide {
+  border-top: 1px solid var(--border);
+  margin-top: 18px;
+  padding-top: 16px;
+  font-size: 0.88rem;
+  animation: detail-fade 0.18s ease-out;
+}
+.sheets-guide .typefilter {
+  width: fit-content;
+  max-width: 100%;
+}
+.sheets-guide .typefilter button {
+  border-radius: 0;
+  min-height: 31px;
+}
+.sheets-guide .typefilter .active:hover {
+  color: white;
+  background: var(--accent);
+}
+.sheets-guide ol {
+  list-style: none;
+  counter-reset: guide;
+  margin: 18px 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.sheets-guide li {
+  position: relative;
+  counter-increment: guide;
+  padding-left: 36px;
+  line-height: 1.6;
+}
+.sheets-guide li::before {
+  content: counter(guide);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+  font-weight: 650;
+  font-size: 0.8rem;
+  border-radius: 50%;
+}
+.sheets-guide li p,
+.guide-note,
+.sheet-dialog .tracker-help {
+  color: var(--muted);
+  margin: 3px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.sheets-guide details {
+  margin: 7px 0;
+}
+.sheets-guide summary {
+  cursor: pointer;
+}
+.sheets-guide code {
+  display: block;
+  user-select: text;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+  margin: 6px 0;
+}
+.sheets-guide .guide-link {
+  font-size: 0.82rem;
+  margin: 6px 8px 0 0;
+  padding: 4px 8px;
+  min-height: 28px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.guide-note {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.guide-note .guide-link {
+  display: flex;
+}
+.modal.sheet-dialog {
+  width: min(530px, 92vw);
+  max-height: 88vh;
+  padding: 22px 24px;
+}
+.sheet-dialog header {
+  margin-bottom: 18px;
+}
+.sheet-dialog header h2 {
+  font-size: 1.3rem;
+  line-height: 1.25;
+}
+.sheet-dialog header button {
+  margin-left: auto;
+  align-self: start;
+  padding: 5px;
+  min-height: 28px;
+  border: 0;
+}
+.sheet-dialog fieldset {
+  border: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.sheet-dialog .sheets-setup {
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 6%, transparent);
+}
+.sheet-dialog .sheets-status {
+  color: var(--text);
+}
+.sheet-dialog .sheets-account {
+  gap: 10px;
+}
+.sheet-dialog header h2 {
+  margin: 0;
+}
+.sheet-dialog .tracker-help {
+  margin: 0;
+}
+.sheet-dialog .tracker-connection label {
+  color: var(--text);
+}
+.sheet-dialog .sheets-actions {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.sheet-dialog .sheets-actions .guide-toggle {
+  margin-right: auto;
+}
+.sheet-dialog .tracker-connection,
+.sheet-dialog .google-connected-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.sheet-dialog .tracker-connection label {
+  display: grid;
+  gap: 6px;
+  flex: 1 0 100%;
+  min-width: 0;
+  margin-bottom: 6px;
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+.sheet-dialog .tracker-connection input {
+  padding: 9px 10px;
+  font-weight: 400;
+}
+.sheet-dialog .tracker-connection button {
+  flex: 1 1 auto;
+}
+.sheet-dialog .google-connected-actions button {
+  flex: 1 1 41%;
+}
+.sheet-dialog .sheet-sync-state {
+  color: var(--success);
+}
+.sheet-dialog .sheet-sync-state.sync-error {
+  color: var(--amber);
+}
+.sheet-dialog [role='alert'] {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheets-guide {
+    animation: none;
+  }
+  .sheets-actions .guide-toggle svg:last-child {
+    transition: none;
+  }
+}

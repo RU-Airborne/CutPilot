@@ -1,0 +1,767 @@
+/* Reused from SolidLocker, GPL-3.0. */
+.setup-primary,
+.setupcard > button.setup-primary {
+  padding: 0.55rem 1.3rem;
+  border-radius: 8px;
+  border: none;
+  background: var(--accent);
+  color: white;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.setup-primary:hover,
+.setupcard > button.setup-primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, white);
+}
+
+.setuprow {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.setuprow input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.repopicker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.repopicksearch {
+  padding: 0.35rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.repopicksearch:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.repopicklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 21rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.repopicklist li + li {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.repopickitem {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.repopickitem:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.repopickitem:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.repopickbody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.repopickname {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.repopickprivate {
+  flex: none;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.1rem;
+}
+
+.repopickblurb,
+.repopickname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.repopickbusy {
+  flex: none;
+}
+
+.repopickbrowse,
+.repopicknone {
+  margin: 0;
+}
+
+.setuppick {
+  max-width: 34rem;
+  width: 100%;
+}
+
+.repopickmodal {
+  width: min(38rem, 92vw);
+  text-align: left;
+}
+
+.repopicker .repopickitem {
+  padding: 0.5rem 0.7rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.repopicker .repopickitem:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.repopicker .repopicksearch {
+  background: transparent;
+  color: inherit;
+  font-size: 0.9rem;
+}
+
+.setuppick {
+  max-width: 38rem;
+}
+
+.setuppick .repopicklist {
+  max-height: 19.5rem;
+}
+
+.setuppick .setuplogo {
+  width: 72px;
+  height: 72px;
+}
+
+.setuppick h1 {
+  margin: 0.35rem 0 0.75rem;
+  font-size: 1.45rem;
+}
+
+.setuppick .setupsection {
+  margin-top: 0;
+}
+
+.settingspage {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem var(--page-gutter) 3rem;
+}
+
+.settingshead {
+  margin: 0 0 0.9rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+  text-align: left;
+}
+
+.settingshead h2 {
+  margin: 0;
+  font-size: 2.1rem;
+  letter-spacing: -0.015em;
+}
+
+.settingsby {
+  font-size: 1.05rem;
+}
+
+.settingsbrand {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+}
+
+.settingslogo {
+  height: 136px;
+  width: 136px;
+  display: block;
+}
+
+.settingstitle {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.settingsname {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.versiontag {
+  font-size: 1rem;
+  line-height: 1.5;
+  padding: 0.12rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  margin-top: 0.3rem;
+}
+
+.linkish.inline {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+  text-align: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.linkish.inline:hover {
+  text-decoration: underline;
+}
+
+.headerbtns {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.updatetool {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.4rem;
+  max-width: 16rem;
+  text-align: right;
+}
+
+.ghbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ghbtn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.backbtn {
+  padding: 0.35rem 0.8rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.backbtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.settingsbody {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  text-align: left;
+}
+
+.settingsbody .setupsection {
+  background: color-mix(in srgb, var(--muted) 5%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.3rem 1.5rem 1.5rem;
+}
+
+.settingsbody .setupsection h3 {
+  margin: 0 0 0.3rem;
+  font-size: 1rem;
+}
+
+.settingsbody .setupsection > .muted {
+  margin: 0 0 0.9rem;
+}
+
+.settingsbody .setuprow {
+  margin-top: 0.7rem;
+}
+
+.accountcard {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.7rem;
+}
+
+.accountavatar .avatar-img {
+  border-radius: 50%;
+}
+
+.repocard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem 1rem;
+  margin-top: 0.7rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 5%, transparent);
+}
+
+.repoicon {
+  display: inline-flex;
+  color: color-mix(in srgb, var(--accent) 85%, var(--muted));
+}
+
+.repodetails {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.reponame {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.repotitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repoowner {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.repobranch {
+  flex: none;
+  max-width: 14rem;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: none;
+  padding: 0.05rem 0.5rem 0.1rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.repopath {
+  font-family: ui-monospace, monospace;
+  font-size: 0.82rem;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.repoaction {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  grid-column: 1 / -1;
+  padding-top: 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.repoexplore {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+}
+
+.repoaction {
+  justify-content: flex-end;
+}
+
+.repoaction button,
+.repoexplore {
+  padding: 0.4rem 1rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.repoaction button:hover:not(:disabled),
+.repoexplore:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.repoaction button:disabled,
+.repoexplore:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.accountdetails {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.accountname {
+  font-size: 1.1rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accounthandle {
+  font-size: 0.88rem;
+}
+
+.accountstatus {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+}
+
+.statusdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+.statusdot.off {
+  background: var(--warning);
+}
+
+.statusdot.unknown {
+  background: var(--muted);
+}
+
+.accountaction button {
+  padding: 0.4rem 1rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.accountaction button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.accountaction button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settingsbody .branchlist {
+  max-height: none;
+  overflow: visible;
+}
+
+.settingspage .cfhead {
+  top: -2.5rem;
+}
+
+.settingsbody .prhead > p {
+  flex: 1 1 100%;
+  max-width: none;
+  margin: 0;
+}
+
+.settingsbody .setupsection.litcard {
+  animation: cardlit 2.2s ease-out;
+}
+
+.settingsbody .tool > .setuprow {
+  margin-top: 0;
+}
+
+.settingsbody .setupsection.settingsplit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  flex-wrap: wrap;
+}
+
+.settingtext {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.settingtext h3 {
+  margin-bottom: 0.3rem;
+}
+
+.settingtext > .muted:last-child {
+  margin-bottom: 0 !important;
+}
+
+.settingsplit .settingfilter,
+.settingsplit .settingselect {
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+
+.settingsplit .settingselect {
+  width: auto;
+  min-width: 13rem;
+}
+
+.settingsbody .setupsection.settingsplit > .prsaid,
+.settingsbody .setupsection.settingsplit > .errdetail {
+  flex: 1 1 100%;
+  margin: 0.6rem 0 0;
+}
+
+.settingsbody .setupsection.devsection {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+
+.togglerow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.togglerow input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.settingselect {
+  width: 100%;
+  padding: 0.4rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.setuprow button,
+.setupcard > button {
+  padding: 0.4rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.setuprow button.primary {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+
+.setuprow button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.setuprow button:not(.primary):hover:not(:disabled),
+.setupcard > button:not(.setup-primary):hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.settingsbody .setupsection:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  background: Canvas;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.2rem 1.5rem;
+  max-width: 560px;
+  max-height: 80vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.modal-backdrop {
+  animation: modalfade 0.16s ease-out;
+}
+
+.modal {
+  animation: modalrise 0.19s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes modalfade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalrise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.modal-actions .primary {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+
+.modal-actions button,
+.offbranch-goto button {
+  padding: 0.35rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Settings selectors use SolidLocker’s original dimensions. */
+.typefilter,
+.viewswitch {
+  flex: none;
+}
+
+.typefilter button {
+  white-space: nowrap;
+}
+
+.typefilter {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.typefilter button {
+  border: none;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+
+.typefilter button:first-child {
+  border-left: none;
+}
+
+.typefilter button:hover:not(.active) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.typefilter button.active {
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}

@@ -1,0 +1,4 @@
+cadquery==2.8.0
+reportlab==4.4.10
+openpyxl==3.1.5
+shapely==2.1.2

@@ -1,0 +1,26 @@
+{
+  "worksheet": "Laser-Cutting Part Status Track",
+  "font": "Arial",
+  "bodySize": 10,
+  "headerSize": 12,
+  "rowHeight": 22.5,
+  "headers": ["Part Name", "Subsystem", "CAD File", "Version of Lasercut Part", "Cut Ready?", "Lasercut File", "Material", "Cut Status", "Date Cut", "Comments", "Required", "Spare", "Pieces cut", "Remaining", "Thickness (mm)"],
+  "widths": [27.63, 21.75, 18.88, 26.38, 12.63, 56.13, 14.5, 19.88, 16.75, 40.01, 12, 10, 12, 12, 17],
+  "text": "000000",
+  "background": "FFFFFF",
+  "link": "1155CC",
+  "subsystemHeader": "356854",
+  "subsystemStripe": "F6F8F9",
+  "partFills": {
+    "FCE5CD": ["Servo Plate", "Servo Mount"],
+    "FFF2CC": ["Root Rib", "Root Rib (Balsa)", "Inner Root Rib", "Outer Rib (Balsa)", "Outer Rib", "Inner Rib", "Inner Rib Servo"],
+    "D9EAD3": ["Horizontal Spar", "Front Spar", "End Spar", "Middle Spar"]
+  },
+  "choices": {
+    "B": ["Top Wing", "Bottom Wing", "Foward Fuselage", "Aft Fuselage", "Motor Mounting", "Vertical Tail", "Horizontal Tail", "Tail Integration", "Wingbox", "Mid Fuselage"],
+    "E": ["Ready", "In Progress", "Not Ready"],
+    "G": ["Plywood", "Balsa", "Basswood", "Misc."],
+    "H": ["Cut Successfully", "Cut In-Progress", "Uncut", "Cut Failure"]
+  },
+  "dateFormat": "mm/dd/yyyy"
+}

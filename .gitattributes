@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.nsh text eol=crlf
+
+# Preserve exported CAD geometry and packaged images byte for byte.
+*.step binary
+*.png binary
+*.bmp binary
+*.ico binary
