@@ -38,12 +38,6 @@ When you finish cutting pieces for a part, log it in the **Cut tracker**. Whoeve
 5. **Log progress.** Open **Cut tracker**, select the part, and update **Pieces cut**. Leave a note if the next person needs to know something.
 6. **Save or share.** Click **Save** for a local project file, or **Team sync** to push counts to GitHub. Team sync shares a prepared STEP export by default and replaces it when the model or a dependency changes. Turn off **Share STEP files automatically** to sync cuts only. Git history retains earlier exports.
 
-**RU Airborne Google sign-in.** In **Settings**, sign in to GitHub with an account that can read the private `RU-Airborne/CutPilot-Config` repository. Then choose **Sign in with Google** in Settings or Cut tracker. CutPilot downloads and verifies the desktop client when you request sign-in. If you use a fine-grained token, include the config repository with **Contents → Read** permission. Sign in with the Google account that has access to the sheet. Google’s audience settings and spreadsheet sharing still apply.
-
-CutPilot keeps the team client and Google session in encrypted local storage after successful sign-in. Signing out of Google removes both. Signing out of GitHub alone leaves Google connected. Existing manually imported clients still work. Other teams can import a client from **Settings → Google Sheets → Setup guide → Choose client JSON…**.
-
-**Optional Google Sheets reports.** Publish the model’s report from **Cut tracker → Google Sheets**. While someone has this branch and model open with Team sync and both accounts signed in, CutPilot checks the report every 15 seconds. It sends edits to materials, thickness, quantities, cut counts and comments to GitHub. For an older report, preview existing edits before publishing. If the same field changed in both places, use **Preview edits** to accept the sheet or **Publish report** to replace columns A–I with the tracker.
-
 <p align="center"> <img src="docs/images/part-details.png" alt="Part inspector with a tapered profile, grain arrow, stock thickness, and required quantity" width="800"> <br> <em>Checking a profile against the assembly. The blue arrow marks grain direction.</em> </p>
 
 <p align="center"> <img src="docs/images/pdf-export.png" alt="PDF export queue showing reviewed parts with material, thickness, quantity, and export buttons" width="800"> <br> <em>Verify quantities here before exporting a single part or the whole batch.</em> </p>
