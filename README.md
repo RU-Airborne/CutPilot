@@ -8,7 +8,6 @@ CutPilot takes a 3D assembly and automatically turns it into cutting PDFs. It al
 
 When you finish cutting pieces for a part, log it in the **Cut tracker**. Whoever takes over the next shift can see the progress. You can run it completely offline on your own machine, or sync to GitHub with **Team sync** to share progress per branch. Teammates using [SolidLocker](https://github.com/RU-Airborne/SolidLocker) can see those counts without installing CutPilot.
 
-Built by [Scaven X](https://github.com/scavenx) at RU Airborne.
 
 <p align="center"> <img src="docs/images/part-review.png" alt="Part review showing an outlined assembly alongside the parts list, materials, and quantities"> <br> <em>Cut status view.</em> </p>
 
