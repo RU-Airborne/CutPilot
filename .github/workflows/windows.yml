@@ -1,6 +1,7 @@
 name: Windows release
 
 on:
+  workflow_dispatch:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
@@ -9,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.created
+    if: github.event.created || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -28,10 +29,15 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Sync CutPilot and SolidWorks bridge versions from the release tag
+      - name: Sync CutPilot and SolidWorks bridge versions
         run: |
-          if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Expected a tag like v0.5.0' }
+          $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $tag = 'v' + (Get-Content package.json -Raw | ConvertFrom-Json).version
+          }
+          if ($tag -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Expected a tag like v0.5.0' }
           $version = $Matches[1]
+          "CUTPILOT_VERSION=$version" >> $env:GITHUB_ENV
           npm pkg set "version=$version"
           if ($LASTEXITCODE -ne 0) { throw 'Could not set the app version' }
           $bridge = 'native/SolidWorksBridge.cs'
@@ -74,7 +80,7 @@ jobs:
       - name: Install and launch Setup on the runner
         id: setup
         run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $version = $env:CUTPILOT_VERSION
           $installer = Get-Item "release/CutPilot-$version-Setup.exe"
           if ($installer.VersionInfo.FileVersion -ne $version) { throw 'Wrong Setup version' }
           $target = Join-Path $env:RUNNER_TEMP 'CutPilot'
@@ -94,7 +100,20 @@ jobs:
           [void]$desktop.CloseMainWindow()
           "installer=$($installer.FullName)" >> $env:GITHUB_OUTPUT
 
+      - name: Stage a tested replacement alongside the existing installer
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER: ${{ steps.setup.outputs.installer }}
+        run: |
+          $version = $env:CUTPILOT_VERSION
+          $candidate = "release/CutPilot-$version-Setup-$env:GITHUB_RUN_ID.exe"
+          Move-Item -LiteralPath $env:INSTALLER -Destination $candidate
+          Get-FileHash -LiteralPath $candidate -Algorithm SHA256 | Select-Object -ExpandProperty Hash
+          gh release upload "v$version" "$candidate" --repo "$env:GITHUB_REPOSITORY"
+
       - name: Create draft GitHub release with Setup only
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALLER: ${{ steps.setup.outputs.installer }}
