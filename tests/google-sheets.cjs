@@ -637,6 +637,33 @@ test('a new material allocation has an independent cut log without copying origi
   );
 });
 
+test('a set change writes only Required, leaving both pieces cut intact across a lost response', async () => {
+  const p = project(),
+    fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request);
+  p.parts[0].cut = 2;
+  const { link } = await sheets.connect(ID, p);
+  const update = {
+    id: 'quantity-change-0001',
+    quantityId: 'quantity-change-0001',
+    publishReview: false,
+    allowCreate: false,
+    part: { ...p.parts[0], quantity: 2, spare: 3, cut: 0, material: 'Other stock' },
+  };
+  fake.failAfterAppend = true;
+  await assert.rejects(sheets.sync(link, [], 'maker', [update]), /Response lost/);
+  const edits = fake.posts.at(-1).requests.filter((r) => r.updateCells);
+  assert.deepEqual(edits.map((r) => r.updateCells.start.columnIndex), [10]);
+  assert.equal(fake.parts()[1].values[MASTER.required].userEnteredValue.numberValue, 2);
+  const retry = await sheets.sync(link, [], 'maker', [update]);
+  assert.deepEqual(retry.acknowledgedParts, [update.id]);
+  const { quantity, spare, cut, material } = retry.rows[0];
+  assert.deepEqual([quantity, spare, cut, material], [2, 0, 2, 'Balsa']);
+  assert.deepEqual(retry.cuts, []);
+  fake.parts()[1].values[MASTER.required] = cell(3);
+  assert.equal((await sheets.sync(link, [], 'maker', [update])).rows[0].quantity, 3);
+});
+
 test('comment-only edits sync independently of stock, readiness, and cuts, including after a lost reply', async () => {
   const p = project(),
     fake = new FakeSheets(),

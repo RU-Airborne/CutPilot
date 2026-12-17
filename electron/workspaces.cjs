@@ -101,8 +101,7 @@ class Workspaces {
         !git.preparedCommit ||
         git.commit !== git.preparedCommit ||
         p.partialImport ||
-        p.exportBlocked ||
-        p.googleSheet
+        p.exportBlocked
       )
         continue;
       if (
@@ -116,6 +115,7 @@ class Workspaces {
         configuration: git.configuration,
         files: { [git.assembly]: git.files[git.assembly], [source.assembly]: git.files[source.assembly] },
         assemblyCopies: p.assemblyCopies,
+        linkedSheet: !!p.googleSheet,
         subassemblies: git.subassemblies,
         parts: p.parts
           .filter((a) => a.git && !a.sourceStale && !a.previousCut)

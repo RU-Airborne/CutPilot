@@ -28,12 +28,12 @@ function sheetPart(part: Part): SheetPart {
 function queuePart(
   updates: SheetPartUpdate[],
   part: Part,
-  changes: { review?: boolean; notes?: boolean; name?: boolean },
+  changes: { review?: boolean; notes?: boolean; name?: boolean; quantity?: boolean },
   allowCreate: boolean,
   id: string
 ): SheetPartUpdate[] {
   const previous = updates.find((u) => u.part.id === part.id && u.part.revision === part.revision);
-  if (previous && !changes.review && !changes.notes && !changes.name) return updates;
+  if (previous && !changes.review && !changes.notes && !changes.name && !changes.quantity) return updates;
   const row = sheetPart(part);
   if (previous) {
     row.cut = previous.part.cut;
@@ -55,6 +55,7 @@ function queuePart(
       reviewId,
       commentId,
       nameId,
+      quantityId: changes.quantity ? id : previous?.quantityId,
       allowCreate: previous?.allowCreate ?? allowCreate,
     },
   ];
@@ -83,6 +84,7 @@ export function queueCarriedRows(project: Project, parts: Part[]) {
 
 export function queueTrackerChanges(before: Project, after: Project): Project {
   if (!before.googleSheet || before === after) return after;
+  const copiesChanged = (before.assemblyCopies ?? 1) !== (after.assemblyCopies ?? 1);
   const previous = new Map(before.parts.map((p) => [p.id, p]));
   let updates = after.pendingPartUpdates;
   for (const part of after.parts) {
@@ -90,11 +92,12 @@ export function queueTrackerChanges(before: Project, after: Project): Project {
     if (!old || part === old || part.revision !== old.revision) continue;
     const review = !part.sourceStale && ready(part) !== ready(old),
       notes = part.notes !== old.notes,
-      name = part.name !== old.name;
-    if (!review && !notes && !name) continue;
+      name = part.name !== old.name,
+      quantity = copiesChanged && !part.sourceStale && part.quantity !== old.quantity;
+    if (!review && !notes && !name && !quantity) continue;
     const known = before.googleSheet.keys.includes(sheetPartKey(part.id, part.revision));
     if (!part.included && !known) continue;
-    updates = queuePart(updates ?? [], part, { review, notes, name }, !known, crypto.randomUUID());
+    updates = queuePart(updates ?? [], part, { review, notes, name, quantity }, !known, crypto.randomUUID());
   }
   return updates === after.pendingPartUpdates ? after : { ...after, pendingPartUpdates: updates };
 }
@@ -161,21 +164,38 @@ export function applySheetSnapshot(project: Project, snapshot: SheetSnapshot, me
   const acknowledged = new Set(snapshot.acknowledged),
     pending = (project.pendingCuts || []).filter((e) => !acknowledged.has(e.id));
   const acknowledgedParts = new Set(snapshot.acknowledgedParts);
-  const updates = project.pendingPartUpdates?.filter((u) => !acknowledgedParts.has(u.id));
+  let updates = project.pendingPartUpdates?.filter((u) => !acknowledgedParts.has(u.id));
   const dirtyReviews = new Set(
     updates?.filter((u) => u.publishReview).map((u) => sheetPartKey(u.part.id, u.part.revision))
   );
   const dirtyNames = new Set(
     updates?.filter((u) => u.nameId).map((u) => sheetPartKey(u.part.id, u.part.revision))
   );
+  const dirtyQuantities = new Set(
+    updates?.filter((u) => u.quantityId).map((u) => sheetPartKey(u.part.id, u.part.revision))
+  );
   const dirtyComments = new Set(
     updates?.filter((u) => u.commentId).map((u) => sheetPartKey(u.part.id, u.part.revision))
   );
   const rows = new Map(snapshot.rows.map((r) => [sheetPartKey(r.partId!, r.revision || ''), r]));
+  // Older linked workspaces changed copies locally without queuing Required.
+  // Repair only the original one-set CAD count on the first background sync.
+  const copies = project.assemblyCopies ?? 1;
+  const checkCopies = !metadata && project.googleSheet && !project.googleSheet.copiesChecked && copies > 1;
   const parts = project.parts.map((part) => {
     const key = sheetPartKey(part.id, part.revision),
       row = rows.get(key);
     if (!row) return part;
+    if (
+      checkCopies &&
+      part.included &&
+      !part.sourceStale &&
+      !dirtyQuantities.has(key) &&
+      row.quantity !== undefined &&
+      row.quantity === part.instances?.length &&
+      row.quantity * copies === part.quantity
+    )
+      updates = queuePart(updates ?? [], part, { quantity: true }, false, crypto.randomUUID());
     const localDelta = pending
       .filter((e) => sheetPartKey(e.partId, e.revision) === key)
       .reduce((sum, e) => sum + e.delta, 0);
@@ -185,7 +205,7 @@ export function applySheetSnapshot(project: Project, snapshot: SheetSnapshot, me
     if (acceptMetadata) {
       if (row.material !== undefined) patch.material = row.material;
       if (row.stockThickness !== undefined) patch.stockThickness = row.stockThickness;
-      if (row.quantity !== undefined) patch.quantity = row.quantity;
+      if (row.quantity !== undefined && !dirtyQuantities.has(key)) patch.quantity = row.quantity;
       if (row.spare !== undefined && row.spare !== (part.spare ?? 0)) patch.spare = row.spare;
       for (const field of ['subsystem', 'cadFile', 'cadUrl'] as const)
         if (row[field] !== undefined) patch[field] = row[field];
@@ -222,7 +242,7 @@ export function applySheetSnapshot(project: Project, snapshot: SheetSnapshot, me
     pendingCuts: pending,
     pendingPartUpdates: updates,
     cutEvents: mergeCutEvents(project, snapshot.cuts),
-    googleSheet: snapshot.link,
+    googleSheet: { ...snapshot.link, copiesChecked: true },
     trackerUrl: snapshot.link.url,
   };
 }

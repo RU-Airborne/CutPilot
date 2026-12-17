@@ -255,6 +255,7 @@ export function validateProject(value: unknown): Project {
       typeof s.url !== 'string' ||
       typeof s.title !== 'string' ||
       (s.tabTitle !== undefined && typeof s.tabTitle !== 'string') ||
+      (s.copiesChecked !== undefined && typeof s.copiesChecked !== 'boolean') ||
       !Array.isArray(s.keys) ||
       !s.keys.every((k) => typeof k === 'string')
     )
@@ -298,7 +299,7 @@ export function validateProject(value: unknown): Project {
         typeof u.id !== 'string' ||
         typeof u.publishReview !== 'boolean' ||
         typeof u.allowCreate !== 'boolean' ||
-        ![u.reviewId, u.commentId, u.nameId].every(
+        ![u.reviewId, u.commentId, u.nameId, u.quantityId].every(
           (id) => id === undefined || (typeof id === 'string' && /^[\w-]{16,128}$/.test(id))
         ) ||
         (u.commentId !== undefined && typeof row.notes !== 'string') ||

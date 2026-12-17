@@ -42,6 +42,10 @@ When you finish cutting pieces for a part, log it in the **Cut tracker**. Whoeve
 
 <p align="center"> <img src="docs/images/pdf-export.png" alt="PDF export queue showing reviewed parts with material, thickness, quantity, and export buttons" width="800"> <br> <em>Verify quantities here before exporting a single part or the whole batch.</em> </p>
 
+With a live Google Sheets link, changing **Number of sets** updates **Required** in column K. For a rib used once per set, two sets require two ribs. **Spare** and **Pieces cut** stay unchanged.
+
+When you open a local full assembly, CutPilot checks saved subassemblies on the same repository and branch, including those linked to Sheets. Matching placements get credit once. A second set can cover a mirrored part when the CAD reference, reflected cutting profile, stock and grain match. Review unmatched profiles before recording more cuts. Projects with their own live tracker or GitHub Team sync use their own tracking source.
+
 ## Troubleshooting
 
 * **Can't export a part:** Make sure it isn't excluded, has a valid profile and stock selected, and is marked ready. If GitHub has a newer CAD revision, finish preparing that first.

@@ -3,6 +3,18 @@ import { applySheetSnapshot } from './sheets';
 import { saveWorkspace } from './storage';
 import type { Project } from './types';
 
+function sameSheet(a: Project, b: Project) {
+  const link = a.googleSheet;
+  return (
+    link &&
+    a.importedAt === b.importedAt &&
+    a.source === b.source &&
+    b.googleSheet?.spreadsheetId === link.spreadsheetId &&
+    b.googleSheet.partSheetId === link.partSheetId &&
+    b.googleSheet.logSheetId === link.logSheetId
+  );
+}
+
 export function useSheetSync(
   project: Project,
   setProject: React.Dispatch<React.SetStateAction<Project>>,
@@ -10,15 +22,14 @@ export function useSheetSync(
 ) {
   const current = useRef(project);
   current.current = project;
-  const running = useRef<Promise<boolean> | null>(null);
+  const running = useRef<Promise<((p: Project) => Project) | undefined> | null>(null);
   const [syncing, setSyncing] = useState(false),
     [syncError, setSyncError] = useState(''),
     [lastSync, setLastSync] = useState('');
-  const sync = useCallback(async () => {
+  const send = useCallback(async (project: Project) => {
     if (running.current) return running.current;
-    const project = current.current,
-      link = project.googleSheet;
-    if (!link || !window.cutpilot) return false;
+    const link = project.googleSheet;
+    if (!link || !window.cutpilot) return;
     const operation = (async () => {
       setSyncing(true);
       try {
@@ -29,21 +40,14 @@ export function useSheetSync(
           project.pendingCuts || [],
           project.pendingPartUpdates || []
         );
-        setProject((p) =>
-          p.importedAt === project.importedAt &&
-          p.source === project.source &&
-          p.googleSheet?.spreadsheetId === link.spreadsheetId &&
-          p.googleSheet.partSheetId === link.partSheetId &&
-          p.googleSheet.logSheetId === link.logSheetId
-            ? applySheetSnapshot(p, snapshot)
-            : p
-        );
+        const merge = (p: Project) => (sameSheet(project, p) ? applySheetSnapshot(p, snapshot) : p);
+        setProject(merge);
         setSyncError('');
         setLastSync(snapshot.syncedAt);
-        return true;
+        return merge;
       } catch (e) {
         setSyncError(e instanceof Error ? e.message : String(e));
-        return false;
+        return;
       } finally {
         setSyncing(false);
         running.current = null;
@@ -52,6 +56,21 @@ export function useSheetSync(
     running.current = operation;
     return operation;
   }, [setProject]);
+  const sync = useCallback(async () => !!(await send(current.current)), [send]);
+  // Switching assemblies can beat the edit timer or an earlier read. Save
+  // the acknowledged totals in Recent projects, or keep the queue offline.
+  async function flush() {
+    if (!project.googleSheet || !pending) return project;
+    let next = project;
+    if (running.current) {
+      const merge = await running.current;
+      if (!merge) return next;
+      next = merge(next);
+    }
+    if (!next.pendingCuts?.length && !next.pendingPartUpdates?.length) return next;
+    const merge = await send(next);
+    return merge ? merge(next) : next;
+  }
   const id = project.googleSheet?.spreadsheetId;
   // A readiness toggle can replace an edit without changing the queue length.
   const pending = [...(project.pendingCuts ?? []), ...(project.pendingPartUpdates ?? [])]
@@ -73,5 +92,5 @@ export function useSheetSync(
     const timer = setTimeout(() => void sync(), 500);
     return () => clearTimeout(timer);
   }, [loaded, id, pending, lastSync, sync]);
-  return { sync, syncing, syncError, lastSync };
+  return { sync, flush, syncing, syncError, lastSync };
 }

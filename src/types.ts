@@ -76,6 +76,7 @@ export interface Part {
   mesh: Mesh;
 }
 export interface SheetLink {
+  copiesChecked?: boolean;
   spreadsheetId: string;
   tabTitle?: string;
   title: string;
@@ -114,6 +115,7 @@ export interface SheetPartUpdate {
   reviewId?: string;
   commentId?: string;
   nameId?: string;
+  quantityId?: string;
 }
 export interface GoogleStatus {
   configured: boolean;

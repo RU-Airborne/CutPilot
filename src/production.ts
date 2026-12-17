@@ -56,6 +56,7 @@ export type ChildAssembly = Pick<
   Assembly,
   'branch' | 'assembly' | 'configuration' | 'files' | 'subassemblies' | 'assemblyCopies'
 > & {
+  linkedSheet?: boolean;
   parts: (Partial<Pick<Row, 'previous' | 'subassemblyCut' | 'containers'>> &
     Pick<
       Row,

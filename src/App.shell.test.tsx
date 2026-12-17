@@ -42,7 +42,7 @@ vi.mock('./useGitHubSync', () => ({
   useGitHubSync: () => ({ checking: false, preparing: false, error: '', check: githubCheck }),
 }));
 vi.mock('./useSheetSync', () => ({
-  useSheetSync: () => ({ sync: vi.fn(), syncing: false, syncError: '', lastSync: '' }),
+  useSheetSync: () => ({ sync: vi.fn(), flush: vi.fn(), syncing: false, syncError: '', lastSync: '' }),
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let host: HTMLDivElement, root: Root, api: Bridge, entries: Map<string, Project>;
@@ -867,6 +867,29 @@ function preparedProject() {
   p.parts = [part];
   return p;
 }
+it('queues Required for the linked sheet when applying two sets in the copies dialog', async () => {
+  const p = preparedProject();
+  const { sheetPartKey } = await import('./sheets');
+  const part = p.parts[0];
+  Object.assign(part, { quantity: 1, cut: 2, spare: 0 });
+  p.googleSheet = {
+    spreadsheetId: 'A'.repeat(32),
+    title: 'Tail',
+    url: 'https://docs.google.com/spreadsheets/d/' + 'A'.repeat(32),
+    partSheetId: 1,
+    logSheetId: 2,
+    keys: [sheetPartKey(part.id, part.revision)],
+  };
+  await render(p);
+  await click('.copies-badge');
+  await click('[aria-label="Increase assembly copies"]');
+  await named('Apply', host.querySelector('.copies-dialog')!);
+  await named('Save');
+  expect(vi.mocked(api.saveProject).mock.calls.at(-1)?.[0].pendingPartUpdates?.[0]).toMatchObject({
+    quantityId: expect.any(String),
+    part: { id: part.id, quantity: 2, cut: 2 },
+  });
+});
 it('shows saved subassembly cuts when opening a full assembly and keeps them separate from added copies', async () => {
   const full = preparedProject(),
     s = full.gitSource!,

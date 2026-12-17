@@ -94,7 +94,10 @@ export default function AssemblyCopies({
             <span role="alert">{error}</span>
           )}
         </div>
-        <p>Spares and completed cuts stay the same.</p>
+        <p>
+          {project.googleSheet && 'Required quantities will sync to Google Sheets. '}
+          Spares and completed cuts stay the same.
+        </p>
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             Cancel

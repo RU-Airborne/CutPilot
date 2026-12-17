@@ -1,6 +1,7 @@
 import { it, expect } from 'vitest';
 import { applySheetSnapshot, queueTrackerChanges, setCutCount, sheetPartKey } from './sheets';
 import { validateProject } from './model';
+import { setAssemblyCopies } from './quantities';
 import demo from './demo.json';
 import type { Project, SheetSnapshot } from './types';
 function fresh() {
@@ -17,6 +18,62 @@ function fresh() {
   };
   return p;
 }
+it('syncs Required independently of cuts and preserves a newer copy edit across retries', () => {
+  const p = fresh();
+  p.parts = p.parts.slice(0, 1);
+  const part = p.parts[0];
+  Object.assign(part, { quantity: 1, spare: 0, cut: 2 });
+  const two = queueTrackerChanges(p, setAssemblyCopies(p, 2));
+  const first = validateProject(two).pendingPartUpdates![0];
+  expect(first).toMatchObject({
+    publishReview: false,
+    allowCreate: false,
+    quantityId: first.id,
+    part: { quantity: 2, spare: 0, cut: 2 },
+  });
+  const note = queueTrackerChanges(two, { ...two, parts: [{ ...two.parts[0], notes: 'new note' }] });
+  expect(note.pendingPartUpdates![0].quantityId).toBe(first.id);
+  const one = queueTrackerChanges(note, setAssemblyCopies(note, 1));
+  const snapshot: SheetSnapshot = {
+    link: p.googleSheet!,
+    rows: [{ partId: part.id, name: part.name, revision: part.revision, cut: 2, quantity: 2 }],
+    acknowledged: [],
+    acknowledgedParts: [first.id],
+    syncedAt: '2026-12-17T12:00:00Z',
+  };
+  const merged = applySheetSnapshot(one, snapshot, true);
+  expect(merged.parts[0]).toMatchObject({ quantity: 1, cut: 2, notes: 'new note' });
+  expect(merged.pendingPartUpdates![0].quantityId).not.toBe(first.id);
+  expect(merged.pendingPartUpdates![0].commentId).toBe(note.pendingPartUpdates![0].id);
+  expect(merged.pendingCuts).toEqual([]);
+});
+
+it('repairs an old one-set Required value once on a previously linked two-set workspace', () => {
+  const p = fresh();
+  p.parts = p.parts.slice(0, 1);
+  const part = p.parts[0];
+  part.quantity = 1;
+  part.instances = [{ id: 'rib', assemblyPath: 'Tail/Rib', mesh: part.mesh }];
+  const two = setAssemblyCopies(p, 2);
+  const snapshot: SheetSnapshot = {
+    link: p.googleSheet!,
+    rows: [{ partId: part.id, name: part.name, revision: part.revision, cut: 2, quantity: 1 }],
+    acknowledged: [],
+    syncedAt: '2026-12-17T12:00:00Z',
+  };
+  const fixed = applySheetSnapshot(two, snapshot);
+  const update = validateProject(fixed).pendingPartUpdates![0];
+  expect(update.quantityId).toBe(update.id);
+  expect(fixed.parts[0]).toMatchObject({ quantity: 2, cut: 2 });
+  expect(fixed.pendingCuts).toEqual([]);
+  expect(applySheetSnapshot(fixed, snapshot).pendingPartUpdates).toEqual([update]);
+  snapshot.acknowledgedParts = [update.id];
+  const done = applySheetSnapshot(fixed, snapshot);
+  expect(applySheetSnapshot(done, snapshot).pendingPartUpdates).toEqual([]);
+  expect(applySheetSnapshot(two, snapshot, true).pendingPartUpdates).toBeUndefined();
+  snapshot.rows[0].quantity = 5;
+  expect(applySheetSnapshot(two, snapshot).pendingPartUpdates).toBeUndefined();
+});
 it('queues uniquely identified adjustments rather than replacement totals', () => {
   const p = fresh(),
     part = p.parts[0],

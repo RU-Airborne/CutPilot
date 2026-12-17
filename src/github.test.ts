@@ -144,6 +144,23 @@ describe('Assembly copies and nested cuts', () => {
     child.parts[0].cut = 0;
     expect(withSubassemblyCuts(one, [child]).parts.map((p) => p.cut)).toEqual([0, 0]);
   });
+  it('uses a saved Sheets tracker once even when GitHub has older counts or different CAD', () => {
+    const { full, child } = mirroredFixture();
+    const local = { ...child, linkedSheet: true };
+    const team = structuredClone(child);
+    team.parts[0].cut = 0;
+    for (const sources of [[local, team], [team, local]]) {
+      const credited = withSubassemblyCuts(full, sources);
+      expect(credited.parts.map((p) => p.cut)).toEqual([1, 1]);
+      expect(withSubassemblyCuts(credited, sources)).toBe(credited);
+    }
+    team.files[team.assembly] = h('f');
+    expect(withSubassemblyCuts(full, [child, team]).parts.map((p) => p.cut)).toEqual([1, 1]);
+    local.parts[0].cut = 0;
+    team.files[team.assembly] = child.files[child.assembly];
+    team.parts[0].cut = 2;
+    expect(withSubassemblyCuts(full, [local, team])).toBe(full);
+  });
   it('requires a CAD link, matching stock, grain, configuration and reflected slots', () => {
     for (const change of [
       (p: Part) => {

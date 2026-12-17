@@ -88,7 +88,7 @@ function mirrorSources(project: Project, owners: Map<string, ChildAssembly>) {
       ([, child]) => child.assembly === path && child.configuration === ref.configuration
     );
     const child = names[0]?.[1];
-    if (!child || (child.assemblyCopies ?? 1) < 2 || child.files[path] !== s.files[path]) continue;
+    if (!child || (child.assemblyCopies ?? 1) < 2) continue;
     const originals = project.parts.filter(
       (p) =>
         p.git &&
@@ -124,7 +124,10 @@ export function withSubassemblyCuts(project: Project, related: ChildAssembly[]):
       continue;
     const id = key(other.assembly, other.configuration);
     if (paths.includes(other.assembly)) {
-      available.set(id, other);
+      // A stale team snapshot must not hide a current local assembly. A
+      // linked workspace tracks its cuts in Sheets independently of GitHub.
+      if (other.files[other.assembly] !== s.files[other.assembly]) continue;
+      if (!available.get(id)?.linkedSheet) available.set(id, other);
     } else if (
       Array.isArray(other.subassemblies) &&
       other.files[other.assembly] === s.files[other.assembly] &&
@@ -137,7 +140,7 @@ export function withSubassemblyCuts(project: Project, related: ChildAssembly[]):
           )
           .map((a) => a.name)
       );
-      if (names.size) parents.set(id, { assembly: other, names });
+      if (names.size && !parents.get(id)?.assembly.linkedSheet) parents.set(id, { assembly: other, names });
     }
   }
   const owners = new Map<string, ChildAssembly>();
@@ -204,7 +207,7 @@ export function withSubassemblyCuts(project: Project, related: ChildAssembly[]):
           const owner = names.slice(0, n).join('/');
           if (!mirror && mirrors.has(owner)) mirror = owner;
           const child = owners.get(owner);
-          if (!child || child.files[child.assembly] !== s.files[child.assembly]) continue;
+          if (!child) continue;
           left -= take(child, left, directCount);
         }
         if (mirror && left) remaining.push({ index, owner: mirror, capacity: left });

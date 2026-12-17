@@ -51,9 +51,13 @@ test('collects saved child counts without loading unrelated branches or exposing
       revision: 'r',
       included: true,
     });
+    wing.googleSheet = { spreadsheetId: 'private-sheet' };
+    wing.assemblyCopies = 2;
     await store.remember(wing, '/private/wing.cutpilot');
     const source = { ...project().gitSource, assemblyFiles: ['Plane.SLDASM', 'Wing.SLDASM'] };
     const results = await store.children(source);
+    assert.equal(results[0].linkedSheet, true);
+    assert.equal(results[0].assemblyCopies, 2);
     assert.equal(results[0].parts[0].cut, 3);
     assert.ok(!JSON.stringify(results).includes('private'));
     assert.deepEqual(await store.children({ ...source, branch: 'other' }), []);

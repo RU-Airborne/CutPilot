@@ -78,9 +78,8 @@ export default function App() {
   }
   const [copiesOpen, setCopiesOpen] = useState(false);
   function changeCopies(next: Project) {
-    setProject(next);
+    setProject(queueTrackerChanges(project, next));
     setCopiesOpen(false);
-    if (next.googleSheet) setNotice('Use Upload part list in Google Sheets to publish the new quantities.');
   }
   function changeSpare(amount: number) {
     if (!Number.isInteger(amount) || amount < 0 || amount > 1000) return;
@@ -280,7 +279,7 @@ export default function App() {
   }
   const beforeSwitch = useRef<() => Promise<Project | undefined>>(null);
   async function adopt(load: (previous: RecentProject | null) => Promise<Project | null>, imported = false) {
-    const synced = await beforeSwitch.current?.();
+    const synced = project.googleSheet ? await sheetSync.flush() : await beforeSwitch.current?.();
     const previous = await remember(synced ?? project);
     try {
       const raw = await load(previous);

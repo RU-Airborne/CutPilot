@@ -546,8 +546,8 @@ export default function Tracker({
                         `${pending ? `${pending} updates pending · ` : ''}${lastSync ? `Updated ${new Date(lastSync).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit' })}` : 'Connected'}`}
                   </p>
                   <p className="tracker-help">
-                    Part names, cut counts, readiness changes and comments are sent automatically. Use Upload
-                    part list to share other edits. On the formatted sheet, enter the total in Pieces cut (M).
+                    Changing sets updates Required (K). Names, cut counts, readiness and comments also sync
+                    automatically. Use Upload part list for other edits. Enter totals in Pieces cut (M).
                     Status and remaining update automatically. Date Cut updates after sync.
                   </p>
                   {!!newRevisions && (

@@ -563,7 +563,7 @@ function planPartUpdates(snapshot, updates, email) {
     )
       throw new Error('Invalid part update.');
     if (
-      ![update.reviewId, update.commentId, update.nameId].every(
+      ![update.reviewId, update.commentId, update.nameId, update.quantityId].every(
         (id) => id === undefined || (typeof id === 'string' && /^[\w-]{16,128}$/.test(id))
       ) ||
       (update.commentId !== undefined && typeof update.part?.notes !== 'string')
@@ -588,7 +588,7 @@ function planPartUpdates(snapshot, updates, email) {
         );
       newParts.push(part);
     }
-    // Keep review and comment receipts independent when edits overlap in flight.
+    // Keep field receipts independent when edits overlap in flight.
     function publish(receiptId, fields) {
       const prior = snapshot.events.get(receiptId);
       if (prior) {
@@ -598,6 +598,8 @@ function planPartUpdates(snapshot, updates, email) {
       }
       if (row) {
         for (const [field, next, current] of fields) {
+          if (field === 'required' && next + (row.spare ?? 0) > 100000)
+            throw new Error(part.name + ' exceeds 100,000 pieces including spares in Sheets.');
           if (next !== current)
             requests.push({
               updateCells: {
@@ -618,6 +620,7 @@ function planPartUpdates(snapshot, updates, email) {
         ['thickness', stockThickness(part), row?.stockThickness ?? ''],
       ]);
     }
+    if (update.quantityId) publish('quantity-' + update.quantityId, [['required', part.quantity, row?.quantity]]);
     if (update.nameId) publish('name-' + update.nameId, [['name', part.name, row?.name]]);
     if (update.commentId) publish('comment-' + update.commentId, [['notes', part.notes, row?.notes]]);
   }
@@ -928,6 +931,7 @@ class GoogleSheets {
         (u) =>
           latest.link.keys.includes(sheetKey(u.part.id, u.part.revision)) &&
           (!u.publishReview || latest.events.has('review-' + (u.reviewId ?? u.id))) &&
+          (!u.quantityId || latest.events.has('quantity-' + u.quantityId)) &&
           (!u.nameId || latest.events.has('name-' + u.nameId)) &&
           (!u.commentId || latest.events.has('comment-' + u.commentId))
       )
