@@ -44,7 +44,11 @@ class FakeSheets {
     return {
       spreadsheetId: ID,
       properties: { title: 'Shared wing' },
-      sheets: this.sheets.map((s) => ({ properties: s.properties, developerMetadata: s.developerMetadata })),
+      sheets: this.sheets.map((s) => ({
+        properties: s.properties,
+        protectedRanges: s.protectedRanges,
+        developerMetadata: s.developerMetadata,
+      })),
     };
   }
   request = async (route, options = {}) => {
@@ -189,7 +193,7 @@ test('link creates tracker tabs and leaves existing tabs and PDF links intact', 
   assert.equal(snapshot.rows[0].pdfUrl, 'https://example.com/rib.pdf');
   assert.equal(snapshot.rows[0].cut, 0);
   assert.equal(snapshot.rows[0].reviewed, true);
-  assert(fake.parts()[1].values[MASTER.cut].userEnteredValue.formulaValue.includes('VLOOKUP'));
+  assert.equal(fake.parts()[1].values[MASTER.cut].userEnteredValue.numberValue, 0);
   assert.equal(fake.parts()[1].values[MASTER.id].userEnteredValue.stringValue, 'rib_01');
 });
 test('create spreadsheet uploads project metadata without CAD meshes', async () => {
@@ -462,14 +466,14 @@ test('a new revision gets separate progress and old events cannot be redirected'
     /missing part or changed revision/
   );
 });
-test('modified count formulas and duplicate part keys stop sync', async () => {
+test('modified remaining formulas and duplicate part keys stop sync', async () => {
   const fake = new FakeSheets(),
     sheets = new GoogleSheets(fake.request),
     { link } = await sheets.connect(ID, project());
-  const saved = fake.parts()[1].values[MASTER.cut];
-  fake.parts()[1].values[MASTER.cut] = cell(123);
+  const saved = fake.parts()[1].values[MASTER.remaining];
+  fake.parts()[1].values[MASTER.remaining] = cell(123);
   await assert.rejects(sheets.sync(link, [], ''), /formula/);
-  fake.parts()[1].values[MASTER.cut] = saved;
+  fake.parts()[1].values[MASTER.remaining] = saved;
   fake.parts().push(structuredClone(fake.parts()[1]));
   await assert.rejects(sheets.sync(link, [], ''), /Duplicate part/);
 });
@@ -607,7 +611,7 @@ test('relinking an empty legacy-sized tab expands it for the master layout', asy
   fake.log().splice(0);
   const next = await sheets.connect(ID, project());
   assert.equal(next.rows.length, 1);
-  assert.equal(fake.sheets[1].properties.gridProperties.columnCount, 20);
+  assert.equal(fake.sheets[1].properties.gridProperties.columnCount, HEADERS.length);
 });
 test('a new material allocation has an independent cut log without copying original cuts', async () => {
   const fake = new FakeSheets(),
@@ -726,4 +730,101 @@ test('renames a tracker row without overwriting stock or replaying a stale label
   fake.parts()[1].values[MASTER.name] = cell('HT Rib 05');
   assert.equal((await sheets.sync(link, [], 'maker', [update])).rows[0].name, 'HT Rib 05');
   assert.equal((await sheets.upload(link, p)).rows[0].name, 'HT Rib 05');
+});
+test('older master upgrades M in place, keeps log and narrows only the app warning', async () => {
+  const { countFormula, formula } = require('../electron/tracker-schema.cjs');
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request);
+  const { link } = await sheets.connect(ID, project());
+  await sheets.sync(link, [event('previous-count-0001')], 'operator');
+  const part = fake.sheets[1];
+  part.properties.gridProperties.columnCount = 20;
+  part.protectedRanges = [
+    {
+      protectedRangeId: 5,
+      warningOnly: true,
+      description: 'Computed from the cutting log. Record completed pieces in CutPilot.',
+      range: { sheetId: 1, startColumnIndex: 12, endColumnIndex: 14, startRowIndex: 1 },
+    },
+  ];
+  for (const row of fake.parts()) row.values.length = 20;
+  fake.parts()[1].values[MASTER.cut] = formula(countFormula('CutPilot cuts'));
+  const log = structuredClone(fake.log());
+  const result = await sheets.sync(link, [], '');
+  assert.equal(result.rows[0].cut, 1);
+  assert.equal(fake.parts()[1].values[MASTER.cut].userEnteredValue.numberValue, 1);
+  assert.deepEqual(fake.log(), log);
+  assert.equal(
+    fake.posts.at(-1).requests.find((r) => r.updateProtectedRange).updateProtectedRange.protectedRange.range
+      .startColumnIndex,
+    13
+  );
+  assert.equal(fake.sheets.length, 3);
+});
+test('typed totals and app events merge, even after a lost response and concurrent retries', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request);
+  const { link } = await sheets.connect(ID, project());
+  const cells = fake.parts()[1].values;
+  cells[MASTER.cut] = cell(4);
+  fake.failAfterAppend = true;
+  await assert.rejects(sheets.sync(link, [event('concurrent-000001')], 'pilot'), /Response lost/);
+  const result = await sheets.sync(link, [event('concurrent-000001')], 'pilot');
+  assert.equal(result.rows[0].cut, 5);
+  assert.equal(result.cuts.length, 2);
+  assert.equal(cells[MASTER.cut].userEnteredValue.numberValue, 5);
+  for (const total of [2, 5, 2, 0]) {
+    cells[MASTER.cut] = cell(total);
+    await Promise.all([sheets.sync(link, [], ''), sheets.sync(link, [], '')]);
+    assert.equal((await sheets.sync(link, [], '')).rows[0].cut, total);
+  }
+  assert.equal((await sheets.sync(link, [], '')).cuts.length, 6);
+  for (const bad of [
+    cell(-1),
+    cell(1.5),
+    cell(''),
+    cell(100001),
+    { userEnteredValue: { formulaValue: '=3' }, effectiveValue: { numberValue: 3 } },
+  ]) {
+    cells[MASTER.cut] = bad;
+    await assert.rejects(sheets.sync(link, [], ''), /whole number/);
+  }
+});
+test('team join, watch and publishing use the same formatted tab with an intact event log', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = project();
+  p.gitSource = {
+    repository: 'team/plane',
+    branch: 'Prototype-1',
+    assembly: 'Wings/Wing_Assembly.SLDASM',
+    configuration: 'Default',
+  };
+  const original = await sheets.connect(ID, p);
+  const cells = fake.sheets[1].data[0].rowData[1].values;
+  p.teamBase = {};
+  cells[MASTER.cut] = cell(3);
+  cells[MASTER.notes] = cell('keep');
+  const before = fake.posts.length;
+  const preview = await sheets.report(ID, p, true);
+  assert.equal(preview.rows[0].cut, 3);
+  assert.equal(fake.posts.length, before);
+  assert.equal((await sheets.report(ID, p, 'ensure')).url, original.link.url);
+  const watch = await sheets.report(ID, p, 'watch');
+  assert.equal(watch.rows[0].notes, 'keep');
+  assert.equal(watch.rows[0].cut, 3);
+  assert.equal(watch.rows[0].pdfUrl, undefined);
+  assert.equal(watch.formatted, true);
+  const published = await sheets.report(ID, p);
+  assert.equal(published.url, original.link.url);
+  const read = await sheets.report(ID, p, 'watch');
+  assert.equal(read.publication, published.publication);
+  assert.equal(read.rows[0].cut, 0);
+  assert.equal(fake.sheets.length, 3);
+  assert.equal(fake.sheets[2].data[0].rowData.length, 3);
+  p.gitSource.branch = 'other';
+  await sheets.report(ID, p, 'ensure');
+  await sheets.report(ID, p, 'ensure');
+  assert.equal(fake.sheets.length, 5);
+  assert.equal(fake.sheets[4].properties.hidden, true);
 });

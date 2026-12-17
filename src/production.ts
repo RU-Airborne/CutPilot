@@ -243,6 +243,7 @@ export function merge(base: Assembly, local: Assembly, remote: Assembly): Assemb
 
 // Rebuild material allocations from verified local placements. Remote data
 // never supplies geometry, URLs or an executable path.
+export class PlacementMismatch extends Error {}
 export function receive(project: Project, data: Assembly, priorModels = new Map<string, Project>()): Project {
   const s = project.gitSource!;
   if (
@@ -269,7 +270,9 @@ export function receive(project: Project, data: Assembly, priorModels = new Map<
         placement.p.git.geometry !== row.geometry ||
         placement.p.revision !== row.revision
       )
-        throw new Error('The shared model uses different CAD. Check for updates before syncing.');
+        throw new PlacementMismatch(
+          row.name + ' has different CAD or placements. Check for updates before syncing.'
+        );
       pool.delete(id);
       return placement.i;
     });
@@ -317,7 +320,8 @@ export function receive(project: Project, data: Assembly, priorModels = new Map<
     else next.cadUpdated = false;
     return next;
   });
-  if (pool.size) throw new Error('Shared placements differ from this CAD revision. Check for CAD updates.');
+  if (pool.size)
+    throw new PlacementMismatch('Shared placements differ from this CAD revision. Check for CAD updates.');
   const result = validateProject({
     ...project,
     assemblyCopies: data.assemblyCopies,

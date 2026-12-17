@@ -19,6 +19,7 @@ const {
   partRow,
   detectLayout,
   displayFormulas,
+  countFormula,
 } = require('./tracker-schema.cjs');
 const { masterFormatRequests, formatMarker, wrappedRowRequests } = require('./tracker-format.cjs');
 const LOG_HEADERS = ['Event ID', 'Part key', 'Change', 'Recorded at', 'Recorded by'];
@@ -83,6 +84,18 @@ function checkedEvent(e) {
     throw new Error('Invalid cutting update.');
   return e;
 }
+const oldWarning = 'Computed from the cutting log. Record completed pieces in CutPilot.';
+const countNote =
+  'Enter the new total in Pieces cut (M), from 0 to 100000. Cut Status and Remaining recalculate automatically. Date Cut updates on sync. Leave formulas, IDs and headers intact.';
+function writeCell(sheetId, rowIndex, columnIndex, v) {
+  return {
+    updateCells: {
+      start: { sheetId, rowIndex, columnIndex },
+      rows: [{ values: [cell(v)] }],
+      fields: 'userEnteredValue',
+    },
+  };
+}
 function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, marker) {
   const rows = [
     { values: layout.headers.map(cell) },
@@ -119,8 +132,10 @@ function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, 
         },
         cell: {
           note:
-            editAdvice +
-            '\nEdit only comments, materials and input numbers. Changing labels, headers, IDs or formulas can break sync. Record cuts in CutPilot.',
+            layout === MASTER
+              ? countNote
+              : editAdvice +
+                '\nEdit only comments, materials and input numbers. Changing labels, headers, IDs or formulas can break sync. Record cuts in CutPilot.',
         },
         fields: 'note',
       },
@@ -190,10 +205,10 @@ function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, 
           range: {
             sheetId: partId,
             startRowIndex: 1,
-            startColumnIndex: layout.cut,
+            startColumnIndex: layout === MASTER ? layout.remaining : layout.cut,
             endColumnIndex: layout.remaining + 1,
           },
-          description: 'Computed from the cutting log. Record completed pieces in CutPilot.',
+          description: layout === MASTER ? 'Remaining is calculated automatically.' : oldWarning,
           warningOnly: true,
         },
       },
@@ -226,7 +241,8 @@ function parseSnapshot(meta, grid, ids) {
     throw new Error('The cutting log total formula was changed. Restore it before syncing.');
   const events = new Map(),
     totals = new Map(),
-    lastCuts = new Map();
+    lastCuts = new Map(),
+    lastEvent = new Map();
   for (const r of log.slice(1)) {
     const [id, key, delta] = [0, 1, 2].map((i) => value(r.values?.[i]));
     if (!id && !key && delta === '') continue;
@@ -247,12 +263,24 @@ function parseSnapshot(meta, grid, ids) {
     }
     const at = String(value(r.values?.[3]));
     events.set(id, { key, delta, at, by: String(value(r.values?.[4])) });
+    if (delta) lastEvent.set(key, id);
     totals.set(key, (totals.get(key) || 0) + delta);
     if (delta > 0 && Number.isFinite(Date.parse(at)) && at > (lastCuts.get(key) || '')) lastCuts.set(key, at);
   }
   const rows = [],
     keys = new Set(),
     oldDisplayRows = [];
+  const editable = layout === MASTER && value(raw[0].values[MASTER.syncedCut]) === HEADERS[MASTER.syncedCut];
+  if (
+    layout === MASTER &&
+    !editable &&
+    raw.some((r) => {
+      const c = r?.values?.[MASTER.syncedCut];
+      return value(c) !== '' || c?.userEnteredValue?.formulaValue;
+    })
+  )
+    throw new Error('Column U contains other data. Move it to a free column before enabling Pieces cut.');
+  const counts = [];
   const oldDisplay = displayFormulas(logSheet.properties.title, true);
   for (let i = 1; i < raw.length; i++) {
     const values = raw[i]?.values || [],
@@ -273,8 +301,20 @@ function parseSnapshot(meta, grid, ids) {
     if (!Number.isInteger(startingCut) || startingCut < 0 || startingCut > 100000)
       throw new Error('Invalid starting cut count.');
     const baseline = startingKey === key ? startingCut : 0;
-    const cut = baseline + (totals.get(key) || 0),
-      quantity = get('required'),
+    const logged = baseline + (totals.get(key) || 0);
+    let cut = logged;
+    if (layout === MASTER) {
+      const entry = values[layout.cut]?.userEnteredValue;
+      const oldFormula = !editable && entry?.formulaValue === countFormula(logSheet.properties.title);
+      const displayed = oldFormula ? logged : entry?.numberValue;
+      const synced = editable ? values[layout.syncedCut]?.userEnteredValue?.numberValue : logged;
+      if (![displayed, synced, logged].every((n) => Number.isInteger(n) && n >= 0 && n <= 100000))
+        throw new Error(name + ': enter a whole number from 0 to 100000 in Pieces cut (M).');
+      // M and U move together on app writes. Only their difference is a new sheet edit.
+      cut = logged + displayed - synced;
+      counts.push({ i, key, logged, displayed, synced, cut, oldFormula, prior: lastEvent.get(key) });
+    }
+    const quantity = get('required'),
       spare = layout.spare === undefined ? 0 : get('spare');
     const p = { id, name, revision, quantity, spare, cut };
     checkedPart(p);
@@ -282,7 +322,7 @@ function parseSnapshot(meta, grid, ids) {
     let oldStyle = false;
     for (const field of ['cut', 'remaining', 'key', 'status', 'date']) {
       const c = layout[field];
-      if (c === undefined) continue;
+      if (c === undefined || (field === 'cut' && layout === MASTER)) continue;
       const actual = values[c]?.userEnteredValue?.formulaValue;
       if (actual === expected.values[c].userEnteredValue.formulaValue) continue;
       if ((field === 'status' || field === 'date') && actual === oldDisplay[field]) {
@@ -351,7 +391,8 @@ function parseSnapshot(meta, grid, ids) {
   const metadataIds = new Set(
     (meta.sheets || []).flatMap((sheet) => (sheet.developerMetadata || []).map((item) => item.metadataId))
   );
-  const marker = formatMarker(meta.sheets.find((s) => s.properties.sheetId === ids.partSheetId));
+  const partMeta = meta.sheets.find((s) => s.properties.sheetId === ids.partSheetId);
+  const marker = formatMarker(partMeta);
   const rowSizes =
     layout === MASTER ? wrappedRowRequests(ids.partSheetId, rows, partSheet.data[0]?.rowMetadata) : [];
   return {
@@ -360,6 +401,10 @@ function parseSnapshot(meta, grid, ids) {
     events,
     layout,
     metadataIds,
+    counts,
+    editable,
+    protections: partMeta.protectedRanges || [],
+    publication: partMeta.developerMetadata?.find((m) => m.metadataKey === 'cutpilot.publication'),
     oldDisplayRows,
     marker,
     rowSizes,
@@ -370,10 +415,87 @@ function parseSnapshot(meta, grid, ids) {
     syncedAt: new Date().toISOString(),
   };
 }
-function upgradeFormat(snapshot) {
+function countRequests(snapshot, published) {
+  const sheetId = snapshot.link.partSheetId,
+    requests = [],
+    adjustments = [];
+  if (!snapshot.editable) {
+    if (snapshot.partColumnCount < HEADERS.length)
+      requests.push({
+        updateSheetProperties: {
+          properties: { sheetId, gridProperties: { columnCount: HEADERS.length } },
+          fields: 'gridProperties.columnCount',
+        },
+      });
+    requests.push(
+      writeCell(sheetId, 0, MASTER.syncedCut, HEADERS[MASTER.syncedCut]),
+      {
+        updateDimensionProperties: {
+          range: { sheetId, dimension: 'COLUMNS', startIndex: MASTER.syncedCut, endIndex: HEADERS.length },
+          properties: { hiddenByUser: true },
+          fields: 'hiddenByUser',
+        },
+      },
+      {
+        repeatCell: {
+          range: { sheetId, startRowIndex: 0, endRowIndex: 1, endColumnIndex: 15 },
+          cell: { note: countNote },
+          fields: 'note',
+        },
+      }
+    );
+    for (const { range, warningOnly, description, protectedRangeId } of snapshot.protections) {
+      if (
+        warningOnly &&
+        description === oldWarning &&
+        range?.startColumnIndex === MASTER.cut &&
+        range.endColumnIndex === MASTER.remaining + 1
+      )
+        requests.push({
+          updateProtectedRange: {
+            protectedRange: {
+              protectedRangeId,
+              range: { ...range, startColumnIndex: MASTER.remaining },
+              description: 'Remaining is calculated automatically.',
+            },
+            fields: 'range,description',
+          },
+        });
+    }
+  }
+  for (const { i, key, logged, displayed, synced, cut, oldFormula, prior } of snapshot.counts) {
+    const target = published?.get(key) ?? cut;
+    if (target !== logged) {
+      // A retry or simultaneous reader of the same change must use the same ID.
+      const id =
+        'sheet-' +
+        createHash('sha256')
+          .update(JSON.stringify([sheetId, key, prior, logged, target]))
+          .digest('hex');
+      adjustments.push({
+        values: [
+          id,
+          key,
+          target - logged,
+          snapshot.syncedAt,
+          published?.has(key) ? 'CutPilot' : 'Google Sheets',
+        ].map(cell),
+      });
+    }
+    if (oldFormula || displayed !== target) requests.push(writeCell(sheetId, i, MASTER.cut, target));
+    if (!snapshot.editable || synced !== target)
+      requests.push(writeCell(sheetId, i, MASTER.syncedCut, target));
+  }
+  if (adjustments.length)
+    requests.push({
+      appendCells: { sheetId: snapshot.link.logSheetId, rows: adjustments, fields: 'userEnteredValue' },
+    });
+  return requests;
+}
+function upgradeFormat(snapshot, published) {
   if (snapshot.layout !== MASTER) return [];
   const sheetId = snapshot.link.partSheetId;
-  const requests = masterFormatRequests(sheetId, snapshot.marker);
+  const requests = [...countRequests(snapshot, published), ...masterFormatRequests(sheetId, snapshot.marker)];
   const { status, date } = displayFormulas(snapshot.logTitle);
   for (const rowIndex of snapshot.oldDisplayRows) {
     requests.push({
@@ -503,13 +625,33 @@ function planPartUpdates(snapshot, updates, email) {
   return { requests, receipts, newKeys: new Set(newParts.map((p) => sheetKey(p.id, p.revision))) };
 }
 
+function publicationRequest(sheetId, marker, publication) {
+  return marker
+    ? {
+        updateDeveloperMetadata: {
+          dataFilters: [{ developerMetadataLookup: { metadataId: marker.metadataId } }],
+          developerMetadata: { metadataValue: publication },
+          fields: 'metadataValue',
+        },
+      }
+    : {
+        createDeveloperMetadata: {
+          developerMetadata: {
+            metadataKey: 'cutpilot.publication',
+            metadataValue: publication,
+            location: { sheetId },
+            visibility: 'DOCUMENT',
+          },
+        },
+      };
+}
 class GoogleSheets {
   constructor(request) {
     this.request = request;
   }
   async metadata(id) {
     return this.request(
-      `/spreadsheets/${spreadsheetId(id)}?fields=spreadsheetId,properties(title),sheets(properties,developerMetadata(metadataId,metadataKey,metadataValue))`
+      `/spreadsheets/${spreadsheetId(id)}?fields=spreadsheetId,properties(title),sheets(properties,protectedRanges(protectedRangeId,range,description,warningOnly),developerMetadata(metadataId,metadataKey,metadataValue))`
     );
   }
   async read(link) {
@@ -539,10 +681,19 @@ class GoogleSheets {
   async readAfterWrite(link) {
     // Appends are concurrent. Size the actual rows returned by Sheets.
     const snapshot = await this.read(link);
-    if (snapshot.rowSizes.length)
+    const requests = [...snapshot.rowSizes];
+    // Reflect concurrent appends without overwriting a new, unprocessed sheet edit.
+    for (const { i, displayed, synced, logged } of snapshot.counts) {
+      if (displayed === synced && displayed !== logged)
+        requests.push(
+          writeCell(link.partSheetId, i, MASTER.cut, logged),
+          writeCell(link.partSheetId, i, MASTER.syncedCut, logged)
+        );
+    }
+    if (requests.length)
       await this.request(`/spreadsheets/${link.spreadsheetId}:batchUpdate`, {
         method: 'POST',
-        body: { requests: snapshot.rowSizes },
+        body: { requests },
       });
     return snapshot;
   }
@@ -580,7 +731,13 @@ class GoogleSheets {
       body: {
         properties: { title: `${title} — CutPilot`, locale: 'en_CA' },
         sheets: [
-          { properties: { sheetId: 1, title: parts, gridProperties: { rowCount: 1001, columnCount: 20 } } },
+          {
+            properties: {
+              sheetId: 1,
+              title: parts,
+              gridProperties: { rowCount: 1001, columnCount: HEADERS.length },
+            },
+          },
           {
             properties: {
               sheetId: 2,
@@ -628,7 +785,11 @@ class GoogleSheets {
       part = { sheetId: next, title: tabs.parts };
       log = { sheetId: next + 1, title: tabs.log, hidden: !!tabs.key };
       requests.push(
-        { addSheet: { properties: { ...part, gridProperties: { rowCount: 1001, columnCount: 20 } } } },
+        {
+          addSheet: {
+            properties: { ...part, gridProperties: { rowCount: 1001, columnCount: HEADERS.length } },
+          },
+        },
         { addSheet: { properties: { ...log, gridProperties: { rowCount: 1000, columnCount: 8 } } } }
       );
     } else {
@@ -659,7 +820,7 @@ class GoogleSheets {
             method: 'POST',
             body: { requests: upgrade },
           });
-        return this.publicSnapshot(snapshot);
+        return this.publicSnapshot(upgrade.length ? await this.readAfterWrite(snapshot.link) : snapshot);
       }
       if (part.gridProperties.columnCount < HEADERS.length)
         requests.push({
@@ -777,12 +938,73 @@ class GoogleSheets {
       acknowledgedParts
     );
   }
-  // GitHub-backed workspaces have one authoritative count. Keep the editable
-  // report separate from the live Sheets tracker and its append-only log.
+  // Existing compact reports remain usable. Prefer the live tracker for this
+  // exact branch, model and configuration, including after switching to GitHub.
   async report(input, project, preview = false) {
     if (!project.gitSource || !project.teamBase) throw new Error('Join a shared assembly first.');
-    const parts = preview ? [] : this.parts(project),
+    if (!input && !preview) return (await this.create(project)).link;
+    const id = spreadsheetId(input),
+      meta = await this.metadata(id),
       tabs = trackerTabs(project);
+    const marked = (role) =>
+      meta.sheets.filter((s) =>
+        s.developerMetadata?.some((m) => m.metadataKey === 'cutpilot.' + role && m.metadataValue === tabs.key)
+      );
+    const partsTabs = marked('parts'),
+      logs = marked('log'),
+      found = marked('report');
+    if (partsTabs.length || logs.length) {
+      if (partsTabs.length !== 1 || logs.length !== 1)
+        throw new Error('Missing or duplicate CutPilot tabs for this assembly. Check the spreadsheet.');
+      const part = partsTabs[0],
+        link = {
+          spreadsheetId: id,
+          partSheetId: part.properties.sheetId,
+          logSheetId: logs[0].properties.sheetId,
+        };
+      if (!preview) {
+        const publication = randomUUID();
+        const result = await this.upload(link, project, publication);
+        return { ...result.link, publication };
+      }
+      if (preview === 'ensure') {
+        const snapshot = await this.read(link);
+        const missing = this.parts(project).filter(
+          (p) => !snapshot.link.keys.includes(sheetKey(p.id, p.revision))
+        );
+        const requests = [...upgradeFormat(snapshot), ...appendPartRows(snapshot, missing)];
+        if (requests.length)
+          await this.request('/spreadsheets/' + id + ':batchUpdate', { method: 'POST', body: { requests } });
+        return snapshot.link;
+      }
+      const result =
+        preview === true ? this.publicSnapshot(await this.read(link)) : await this.sync(link, [], '');
+      const publication = part.developerMetadata.find(
+        (m) => m.metadataKey === 'cutpilot.publication'
+      )?.metadataValue;
+      const rows = result.rows.map(
+        ({ partId, revision, name, material, stockThickness, quantity, spare, cut, notes }) => ({
+          partId,
+          revision,
+          name,
+          material,
+          stockThickness,
+          quantity,
+          spare: spare ?? 0,
+          cut,
+          notes,
+        })
+      );
+      return { ...result.link, formatted: true, publication, rows };
+    }
+    if (found.length > 1) throw new Error('Duplicate cutting reports for this assembly.');
+    if (!found.length) {
+      if (preview === 'watch')
+        return { spreadsheetId: id, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit' };
+      if (preview === true) throw new Error('Publish a report for this assembly first.');
+      return (await this.connect(id, project)).link;
+    }
+    const parts = preview ? [] : this.parts(project);
     const headers = [
       'Part label',
       'Material',
@@ -798,30 +1020,16 @@ class GoogleSheets {
       '⚠ ' +
       editAdvice +
       '\nIn Sheets, edit only columns B–G (material, thickness, quantities, cut counts and comments). Changes to labels, IDs, headers or the table structure can break sync.';
-    const title = tabs.parts + ' · report ' + tabs.key.slice(0, 8);
-    let id;
-    if (!input && !preview) {
-      const created = await this.request('/spreadsheets', {
-        method: 'POST',
-        body: { properties: { title: project.gitSource.repository + ' — Cutting reports' } },
-      });
-      id = spreadsheetId(created.spreadsheetId);
-    } else id = spreadsheetId(input);
-    const meta = await this.metadata(id);
-    const found = meta.sheets.filter((s) =>
-      s.developerMetadata?.some((m) => m.metadataKey === 'cutpilot.report' && m.metadataValue === tabs.key)
-    );
-    if (found.length > 1) throw new Error('Duplicate cutting reports for this assembly.');
-    const sheet = found[0]?.properties;
+    const sheet = found[0].properties;
     const marker = found[0]?.developerMetadata?.find((m) => m.metadataKey === 'cutpilot.publication');
     let hasWarning = false;
-    const sheetId = sheet?.sheetId ?? Math.max(0, ...meta.sheets.map((s) => s.properties.sheetId)) + 1;
+    const sheetId = sheet.sheetId;
     const link = {
       spreadsheetId: id,
       url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit#gid=' + sheetId,
     };
     const requests = [];
-    if (sheet) {
+    {
       const range = encodeURIComponent(quoted(sheet.title) + '!A:I');
       const result = await this.request(
         '/spreadsheets/' + id + '/values/' + range + '?valueRenderOption=UNFORMATTED_VALUE'
@@ -867,30 +1075,6 @@ class GoogleSheets {
             length: parts.length + 2 - sheet.gridProperties.rowCount,
           },
         });
-    } else {
-      if (preview === 'watch') return link;
-      if (preview) throw new Error('Publish a report for this assembly first.');
-      requests.push(
-        {
-          addSheet: {
-            properties: {
-              sheetId,
-              title,
-              gridProperties: { frozenRowCount: 2, rowCount: 1002, columnCount: headers.length },
-            },
-          },
-        },
-        {
-          createDeveloperMetadata: {
-            developerMetadata: {
-              metadataKey: 'cutpilot.report',
-              metadataValue: tabs.key,
-              location: { sheetId },
-              visibility: 'DOCUMENT',
-            },
-          },
-        }
-      );
     }
     const values = [
       [warning],
@@ -916,19 +1100,6 @@ class GoogleSheets {
     });
     const banner = { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 7 };
     if (!hasWarning) requests.push({ mergeCells: { range: banner, mergeType: 'MERGE_ALL' } });
-    if (!sheet)
-      requests.push(
-        {
-          autoResizeDimensions: { dimensions: { sheetId, dimension: 'COLUMNS', startIndex: 0, endIndex: 7 } },
-        },
-        {
-          updateDimensionProperties: {
-            range: { sheetId, dimension: 'COLUMNS', startIndex: 7, endIndex: 9 },
-            properties: { hiddenByUser: true },
-            fields: 'hiddenByUser',
-          },
-        }
-      );
     requests.push(
       {
         updateSheetProperties: {
@@ -961,30 +1132,11 @@ class GoogleSheets {
     );
     // A republish replaces the report, so readers must start a fresh baseline.
     const publication = randomUUID();
-    requests.push(
-      marker
-        ? {
-            updateDeveloperMetadata: {
-              dataFilters: [{ developerMetadataLookup: { metadataId: marker.metadataId } }],
-              developerMetadata: { metadataValue: publication },
-              fields: 'metadataValue',
-            },
-          }
-        : {
-            createDeveloperMetadata: {
-              developerMetadata: {
-                metadataKey: 'cutpilot.publication',
-                metadataValue: publication,
-                location: { sheetId },
-                visibility: 'DOCUMENT',
-              },
-            },
-          }
-    );
+    requests.push(publicationRequest(sheetId, marker, publication));
     await this.request('/spreadsheets/' + id + ':batchUpdate', { method: 'POST', body: { requests } });
     return { ...link, publication };
   }
-  async upload(link, project) {
+  async upload(link, project, publication) {
     const parts = this.parts(project),
       requests = [],
       newParts = [];
@@ -1016,6 +1168,8 @@ class GoogleSheets {
       rows[0] = { values: HEADERS.map(cell) };
       historical.forEach((_p, i) => {
         const migrated = migration[0].updateCells.rows[i + 1];
+        migrated.values[MASTER.cut] = cell(snapshot.rows[i].cut);
+        migrated.values[MASTER.syncedCut] = cell(snapshot.rows[i].cut);
         migrated.values[MASTER.baselineKey] = cell(snapshot.rows[i].startingKey);
         rows[snapshot.rows[i].rowIndex] = migrated;
       });
@@ -1043,7 +1197,11 @@ class GoogleSheets {
       });
       snapshot = await this.read(link);
     }
-    requests.push(...upgradeFormat(snapshot));
+    const published = publication
+      ? new Map(parts.map((p) => [sheetKey(p.id, p.revision), p.cut]))
+      : undefined;
+    requests.push(...upgradeFormat(snapshot, published));
+    if (publication) requests.push(publicationRequest(link.partSheetId, snapshot.publication, publication));
     const existing = new Map(snapshot.rows.map((r) => [sheetKey(r.partId, r.revision), r]));
     for (const p of parts) {
       const row = existing.get(sheetKey(p.id, p.revision));
@@ -1054,6 +1212,12 @@ class GoogleSheets {
       // The sheet owns its drawing link. Leave that cell, comments and cut totals alone on upload.
       const values = partRow(p, 0, snapshot.logTitle).values;
       for (const [start, end] of [
+        ...(publication
+          ? [
+              [MASTER.name, MASTER.subsystem],
+              [MASTER.notes, MASTER.notes + 1],
+            ]
+          : []),
         [MASTER.subsystem, MASTER.pdf],
         [MASTER.material, MASTER.material + 1],
         [10, 12],

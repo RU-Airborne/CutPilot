@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld(
       ipcRenderer.on('preparation-progress', listener);
       return () => ipcRenderer.removeListener('preparation-progress', listener);
     },
-    githubPrepare: (source, commit) => invoke('github-prepare', source, commit),
+    githubPrepare: (source, commit, team) => invoke('github-prepare', source, commit, team),
     setTheme: (theme) => invoke('set-theme', theme),
     setProjectName: (name) => invoke('set-project-name', name),
     onMenuAction: (callback) => {

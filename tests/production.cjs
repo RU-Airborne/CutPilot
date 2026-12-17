@@ -459,25 +459,37 @@ test('a local handoff verifies origin, branch and assembly before caching the ch
   );
 });
 
-test('reports isolate assembly tabs, write literal labels and preview edits without writing', async () => {
-  let sheet,
-    values,
+test('legacy compact reports still support publishing and read-only previews', async () => {
+  const key = require('node:crypto')
+    .createHash('sha256')
+    .update(JSON.stringify([source.repository.toLowerCase(), source.branch, source.assembly, '']))
+    .digest('hex');
+  const sheet = {
+    properties: { sheetId: 2, title: 'Old report', gridProperties: { rowCount: 1002 } },
+    developerMetadata: [{ metadataKey: 'cutpilot.report', metadataValue: key }],
+  };
+  let values = [
+      [
+        'Part label',
+        'Material',
+        'Thickness (mm)',
+        'Required',
+        'Spare',
+        'Pieces cut',
+        'Comments',
+        'CutPilot ID',
+        'Revision',
+      ],
+    ],
     writes = 0;
   const api = new GoogleSheets(async (route, options) => {
-    if (route.includes('?fields=')) return { sheets: sheet ? [sheet] : [] };
+    if (route.includes('?fields=')) return { sheets: [sheet] };
     if (route.includes('/values/')) return { values };
     writes++;
     const requests = options.body.requests;
-    const [add, mark, write] = requests;
-    assert.equal(add.addSheet.properties.gridProperties.frozenRowCount, 2);
+    const write = requests.find((r) => r.updateCells);
     assert.ok(requests.some((r) => r.mergeCells?.range.endColumnIndex === 7));
-    sheet = {
-      properties: add.addSheet.properties,
-      developerMetadata: [
-        mark.createDeveloperMetadata.developerMetadata,
-        requests.at(-1).createDeveloperMetadata.developerMetadata,
-      ],
-    };
+    sheet.developerMetadata.push(requests.at(-1).createDeveloperMetadata.developerMetadata);
     values = write.updateCells.rows.map((row) => row.values.map((c) => Object.values(c.userEnteredValue)[0]));
     assert.match(values[0][0], /Edit directly in CutPilot whenever possible to avoid conflicts/);
     assert.match(values[0][0], /edit only columns B–G .*comments.*break sync/);

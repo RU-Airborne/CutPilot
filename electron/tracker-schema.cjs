@@ -1,5 +1,13 @@
 const { headers } = require('../backend/tracker-format.json');
-const HEADERS = [...headers, 'CutPilot ID', 'Starting cut', 'Starting key', 'Part key', 'Starting date'];
+const HEADERS = [
+  ...headers,
+  'CutPilot ID',
+  'Starting cut',
+  'Starting key',
+  'Part key',
+  'Starting date',
+  'Last synced cut',
+];
 const LEGACY_HEADERS = [
   'CutPilot ID',
   'Part',
@@ -38,6 +46,7 @@ const MASTER = {
   baselineKey: 17,
   key: 18,
   baselineDate: 19,
+  syncedCut: 20,
 };
 const LEGACY = {
   headers: LEGACY_HEADERS,
@@ -119,6 +128,11 @@ function linkedCell(text, url, allowPlainText = false) {
   if (allowPlainText) return c; // Older projects can store a PDF filename or label here.
   throw new Error('Invalid CAD link.');
 }
+function countFormula(logTitle, layout = MASTER) {
+  const r = (key) => ref(layout, key),
+    log = quoted(logTitle);
+  return `=IF(${r('baselineKey')}=${r('key')},${r('baseline')},0)+IFERROR(VLOOKUP(${r('key')},${log}!G:H,2,FALSE),0)`;
+}
 function partRow(p, _row, logTitle = 'CutPilot cuts', layout = MASTER) {
   checkedPart(p);
   const values = Array.from({ length: layout.headers.length }, () => cell(''));
@@ -137,12 +151,12 @@ function partRow(p, _row, logTitle = 'CutPilot cuts', layout = MASTER) {
   set('subsystem', p.subsystem || (p.assemblyPath || '').split('/').slice(1, -1).join(' / '));
   if (layout.cadFile !== undefined)
     values[layout.cadFile] = linkedCell(p.cadFile || p.sourceName || '', p.cadUrl);
-  const r = (key) => ref(layout, key),
-    log = quoted(logTitle);
+  const r = (key) => ref(layout, key);
   const target = r('required') + (layout.spare !== undefined ? '+' + r('spare') : '');
-  values[layout.cut] = formula(
-    `=IF(${r('baselineKey')}=${r('key')},${r('baseline')},0)+IFERROR(VLOOKUP(${r('key')},${log}!G:H,2,FALSE),0)`
-  );
+  if (layout === MASTER) {
+    set('cut', p.cut);
+    set('syncedCut', p.cut);
+  } else values[layout.cut] = formula(countFormula(logTitle, layout));
   values[layout.remaining] = formula(`=MAX(0,${target}-${r('cut')})`);
   values[layout.key] = formula(`=LEN(${r('id')})&":"&${r('id')}&":"&${r('revision')}`);
   if (layout === MASTER) {
@@ -167,7 +181,8 @@ function displayFormulas(logTitle, previous = false) {
 }
 function detectLayout(rows) {
   for (const layout of [MASTER, LEGACY])
-    if (layout.headers.every((h, i) => value(rows[0]?.values?.[i]) === h)) return layout;
+    if (layout.headers.slice(0, layout.syncedCut).every((h, i) => value(rows[0]?.values?.[i]) === h))
+      return layout;
   throw new Error('The parts tab has different columns. Restore its header row or use a new spreadsheet.');
 }
 module.exports = {
@@ -186,4 +201,5 @@ module.exports = {
   partRow,
   detectLayout,
   displayFormulas,
+  countFormula,
 };

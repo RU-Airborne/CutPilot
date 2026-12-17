@@ -6,11 +6,25 @@ from unittest.mock import patch
 
 import cadquery as cq
 
-from backend.native import import_native, source_fingerprint, transform_mesh
+from backend.native import align_team_ids, digest, import_native, source_fingerprint, transform_mesh
 from backend.worker import execute
 
 
 class NativeImportTests(unittest.TestCase):
+    def test_team_export_requires_unique_body_revision_and_verified_placements(self):
+        local = dict(id="local", git=dict(key="rib", geometry="a"), revision="v1",
+                     instances=[dict(id="original", assemblyPath="Wing/Rib-1")])
+        placement = digest(["rib", "Wing/Rib-1", "b", 0])[:32]
+        row = dict(key="rib", revision="v1", geometry="b", placements=[placement])
+        for invalid in [[dict(row, revision="v2")], [dict(row, placements=["unknown"])],
+                        [row, dict(row, geometry="c")]]:
+            part = copy.deepcopy(local)
+            align_team_ids([part], invalid, "Team/Plane")
+            self.assertEqual(part, local)
+        align_team_ids([local], [row], "Team/Plane")
+        self.assertEqual(local["instances"][0]["id"], placement)
+        self.assertEqual(local["id"], digest(["team/plane", "rib", "b"])[:32])
+
     def test_single_part_as_root_model(self):
         with tempfile.TemporaryDirectory() as directory:
             step = Path(directory) / "rib.step"

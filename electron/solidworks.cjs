@@ -67,7 +67,7 @@ async function prepare(
   github,
   selection,
   commit,
-  { production, directory, exe, cad, children, report = () => {} }
+  { production, team = false, directory, exe, cad, children, report = () => {} }
 ) {
   report({ message: 'Checking the GitHub revision' });
   const snapshot = await github.snapshot(selection.repository, commit || selection.branch);
@@ -80,14 +80,26 @@ async function prepare(
     const temp = path.join(directory, 'solidworks', crypto.randomUUID());
     try {
       await fs.mkdir(temp, { recursive: true });
-      const manifest = await steps.reuse(production, model, temp);
+      const manifest = await steps.reuse(production, model, temp, team);
       if (manifest) {
         report({ message: 'Reusing matching STEP files and assembly placements' });
-        manifest.profileCache = path.join(cache, 'profiles');
+        if (team) {
+          const { assembly } = await production.read({ ...model, configuration: manifest.configuration });
+          if (!assembly || !Object.entries(assembly.files).every(([file, sha]) => model.files[file] === sha))
+            throw new Error('The shared CAD changed. Check for updates before joining.');
+          manifest.teamParts = assembly.parts.map(({ key, revision, geometry, placements }) => ({
+            key,
+            revision,
+            geometry,
+            placements,
+          }));
+        } else manifest.profileCache = path.join(cache, 'profiles');
         const project = await cad({ action: 'import-native', manifest, source: model }, report);
         if (project.parts?.length && !project.partialImport && !project.exportBlocked) return project;
       }
-    } catch {
+      if (team) throw new Error('Could not load the complete shared STEP export. Check for CAD updates.');
+    } catch (error) {
+      if (team) throw error;
       report({ message: 'Could not reuse STEP files. Checking the original CAD.' });
     } finally {
       await fs.rm(temp, { recursive: true, force: true }).catch(() => {});

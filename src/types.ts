@@ -282,8 +282,14 @@ export interface Bridge {
   googleReport(
     input: string,
     project: Project | { gitSource: GitSelection; teamBase: true },
-    preview: boolean | 'watch'
-  ): Promise<{ spreadsheetId: string; url: string; rows?: TrackerRow[]; publication?: string }>;
+    preview: boolean | 'watch' | 'ensure'
+  ): Promise<{
+    spreadsheetId: string;
+    url: string;
+    rows?: TrackerRow[];
+    formatted?: boolean;
+    publication?: string;
+  }>;
   githubStatus(): Promise<GitHubStatus>;
   checkForUpdate(): Promise<{ current: string; latest: string; newer: boolean; url: string }>;
   githubSignIn(token?: string): Promise<GitHubStatus>;
@@ -298,7 +304,7 @@ export interface Bridge {
   githubCheck(source: GitSelection): Promise<GitSnapshot>;
   githubHistory(repository: string, ref: string, path: string | undefined, page: number): Promise<CommitPage>;
   onPreparationProgress?(callback: (value: PreparationStatus | null) => void): () => void;
-  githubPrepare(source: GitSelection, commit?: string): Promise<Project>;
+  githubPrepare(source: GitSelection, commit?: string, team?: boolean): Promise<Project>;
   setTheme(theme: 'system' | 'light' | 'dark'): Promise<void>;
   setProjectName(name: string): Promise<void>;
   onMenuAction(callback: (command: string) => void): () => void;

@@ -329,7 +329,7 @@ if (primary)
       await github.rememberCheckout(result.filePaths[0], selected.repository);
       return selected;
     });
-    register('github-prepare', (source, commit) =>
+    register('github-prepare', (source, commit, team) =>
       serialGitHub(async () => {
         source = { ...linkValid(source), repository: repository(source.repository) };
         if (commit !== undefined && !/^[a-f0-9]{40}$/.test(commit))
@@ -341,6 +341,7 @@ if (primary)
         };
         try {
           const result = await solidworks.prepare(github, source, commit, {
+            team: team === true,
             production,
             ...solidWorksOptions((event) => send({ ...event, started })),
           });

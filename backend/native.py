@@ -90,6 +90,40 @@ def local_profiles(definition, path, title, key, cache):
     return grouped
 
 
+def align_team_ids(parts, rows, repository):
+    """Resolve platform-dependent tessellation hashes only on the verified shared export."""
+    for key in {part["git"]["key"] for part in parts}:
+        local = [p for p in parts if p["git"]["key"] == key]
+        remote = [r for r in rows if r["key"] == key]
+        known = {p["git"]["geometry"] for p in local}
+        shared = {r["geometry"] for r in remote}
+        # Match all exact bodies first. Never infer which of two unmatched ribs is which.
+        if len(known - shared) != 1 or len(shared - known) != 1:
+            continue
+        unmatched = [p for p in local if p["git"]["geometry"] not in shared]
+        if len(unmatched) != 1:
+            continue
+        part = unmatched[0]
+        geometry = next(iter(shared - known))
+        matching = [r for r in remote if r["geometry"] == geometry]
+        if any(r["revision"] != part["revision"] for r in matching):
+            continue
+        # Recreate the original occurrence IDs from this export's actual paths and body indices.
+        indices = {}
+        ids = []
+        for instance in part["instances"]:
+            path = instance["assemblyPath"]
+            index = indices.get(path, 0)
+            indices[path] = index + 1
+            ids.append(digest([key, path, geometry, index])[:32])
+        if sorted(ids) != sorted(i for r in matching for i in r["placements"]):
+            continue
+        part["git"]["geometry"] = geometry
+        part["id"] = digest([repository.lower(), key, geometry])[:32]
+        for instance, identity in zip(part["instances"], ids):
+            instance["id"] = identity
+
+
 def import_native(manifest, source):
     definitions = manifest["definitions"]
     occurrences = manifest["occurrences"]
@@ -186,6 +220,8 @@ def import_native(manifest, source):
             raise ValueError(f"This import exceeds {MAX_SOLIDS} solid occurrences.")
     if not parts:
         raise ValueError("No usable solid parts. " + " ".join(warnings[:3]))
+    if manifest.get("teamParts") and not partial:
+        align_team_ids(parts, manifest["teamParts"], source["repository"])
     git_source = {
         **source,
         "configuration": manifest["configuration"],

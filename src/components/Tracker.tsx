@@ -490,10 +490,10 @@ export default function Tracker({
               {team ? (
                 <>
                   <p className="tracker-help">
-                    While signed in, CutPilot checks this model’s report every 15 seconds and syncs edits to
-                    GitHub. Edit directly in CutPilot whenever possible to avoid conflicts. In Sheets, edit
-                    only columns B–G. Changes to labels, IDs, headers or the table structure can break sync.
-                    Publishing replaces columns A–I.
+                    CutPilot checks this tab every 15 seconds while signed in. Enter the new total in Pieces
+                    cut (M on the formatted tracker). You can also edit material, thickness, required, spare
+                    and comments. Leave formulas, labels and IDs alone. Preview edits before publishing.
+                    Publishing replaces tracked values with the GitHub project.
                   </p>
                   <div className="tracker-connection">
                     {reportUrl ? (
@@ -547,7 +547,8 @@ export default function Tracker({
                   </p>
                   <p className="tracker-help">
                     Part names, cut counts, readiness changes and comments are sent automatically. Use Upload
-                    part list to share other edits.
+                    part list to share other edits. On the formatted sheet, enter the total in Pieces cut (M).
+                    Status and remaining update automatically. Date Cut updates after sync.
                   </p>
                   {!!newRevisions && (
                     <p className="github-error">

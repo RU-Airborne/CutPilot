@@ -43,7 +43,12 @@ export function reportSeed(project: Project, result: Report): ReportState {
 }
 
 function observation(project: Project, report: Report): ReportState {
-  const rows = report.rows!;
+  // The formatted tracker retains prior revisions and excluded parts for history.
+  const rows = report.formatted
+    ? report.rows!.filter((r) =>
+        project.parts.some((p) => p.included && p.id === r.partId && p.revision === r.revision)
+      )
+    : report.rows!;
   if (
     rows.length !== project.parts.filter((p) => p.included).length ||
     rows.length > 1000 ||

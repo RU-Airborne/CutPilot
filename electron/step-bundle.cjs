@@ -197,14 +197,15 @@ async function unpack(data, key, source, files, work) {
   }
   return manifest;
 }
-async function reuse(production, source, work) {
+async function reuse(production, source, work, sharedOnly = false) {
   const github = production.github;
-  try {
-    const cached = await local(github.directory, source);
-    return await unpack(await fs.readFile(cached.file), cached.key, source, source.files, work);
-  } catch {
-    /* Older workspaces may not have a complete local bundle. */
-  }
+  if (!sharedOnly)
+    try {
+      const cached = await local(github.directory, source);
+      return await unpack(await fs.readFile(cached.file), cached.key, source, source.files, work);
+    } catch {
+      /* Older workspaces may not have a complete local bundle. */
+    }
   const repo = repository(source.repository).toLowerCase();
   const doc = (await production.load(repo)).data;
   const key = sharedKey(source, doc);

@@ -5,6 +5,7 @@ import { syncReport } from '../teamReport';
 import { withSubassemblyCuts } from '../subassemblies';
 import {
   compatible,
+  PlacementMismatch,
   equal,
   merge,
   receive,
@@ -161,14 +162,36 @@ export default function TeamTracking({
             if (models.size >= 8) throw new Error('Finish previous cut comparisons before joining.');
             models.set(commit, validateProject(await api.githubPrepare(source, commit)));
           }
+          const loadShared = async (candidate: Project) => {
+            try {
+              return receive(candidate, other!, models);
+            } catch (e) {
+              if (!(e instanceof PlacementMismatch) || !result.stepShared) throw e;
+              const shared = applyTaperMode(
+                validateProject(await api.githubPrepare(source, other!.commit, true)),
+                savedTaperMode()
+              );
+              if (shared.partialImport || shared.exportBlocked || needsPreparation(shared))
+                throw new Error('The shared STEP export is incomplete. Check for CAD updates.');
+              const matched = receive(shared, other!, models);
+              return {
+                ...candidate,
+                parts: matched.parts,
+                assemblyCopies: matched.assemblyCopies,
+                cutHistory: matched.cutHistory,
+                cutEvents: matched.cutEvents,
+                teamBase: other,
+              };
+            }
+          };
           if (other!.commit !== source.preparedCommit && !equal(other!.files, local!.files)) {
             // Reconstruct the old geometry from the pinned GitHub commit so the
             // normal outline comparison can safely carry cuts onto new CAD.
             const old = validateProject(await api.githubPrepare(source, other!.commit));
-            const previous = receive(applyTaperMode(old, savedTaperMode()), other!, models);
+            const previous = await loadShared(applyTaperMode(old, savedTaperMode()));
             updated = reconcileGitProject(applyGitSnapshot(previous, source), project);
             updated = { ...updated, importedAt: project.importedAt, teamBase: other };
-          } else updated = receive(project, other!, models);
+          } else updated = await loadShared(project);
         } else {
           if (base && other) {
             if (other.commit !== source.preparedCommit && base.commit !== other.commit)
@@ -192,6 +215,13 @@ export default function TeamTracking({
         if (sourceIdentity(latest.current) !== sourceIdentity(project)) return;
         if (mode !== 'sync' && (needsPreparation(latest.current) || !equal(snapshot(latest.current), local)))
           throw new Error('The local project changed during sync. Check your edits and try again.');
+        if (publish && sharedId && googleSignedIn) {
+          try {
+            await api.googleReport(sharedId, updated, 'ensure');
+          } catch (e) {
+            setReportIssue(e instanceof Error ? e.message : String(e));
+          }
+        }
         const withSheet = (p: Project) => ({ ...p, googleSheet: undefined, teamSheetId: sharedId });
         if (mode !== 'sync' || !equal(base, updated.teamBase) || sharedId !== project.teamSheetId) {
           const team = updated.teamBase!;
@@ -372,7 +402,7 @@ export default function TeamTracking({
       void operate.current('check');
       return;
     }
-    const sheet = joining ? undefined : remote?.spreadsheetId || sheetId(link);
+    const sheet = remote?.spreadsheetId || sheetId(link);
     void operate.current(active ? 'sync' : joining ? 'join' : 'share', { sheet });
   }
   function leave() {
@@ -420,23 +450,21 @@ export default function TeamTracking({
               />
             </div>
           ) : (
-            !joining && (
-              <label className="team-option">
-                Google Sheets link (optional)
-                <input
-                  type="url"
-                  placeholder="https://docs.google.com/spreadsheets/d/…"
-                  value={link}
-                  onChange={(e) => setLink(e.target.value)}
-                />
-                {invalidLink && <span role="alert">Enter a Google Sheets link or leave this blank.</span>}
-              </label>
-            )
+            <label className="team-option">
+              Google Sheets link (optional)
+              <input
+                type="url"
+                placeholder="https://docs.google.com/spreadsheets/d/…"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+              />
+              {invalidLink && <span role="alert">Enter a Google Sheets link or leave this blank.</span>}
+            </label>
           )}
-          {(remote?.spreadsheetId || (!joining && link)) && (
+          {(remote?.spreadsheetId || link) && (
             <p>
-              The repository shares one spreadsheet ID across branches. Google still controls access. Each
-              branch has separate report tabs.
+              Continuing shares this spreadsheet link with the repository. Google still controls access. When
+              signed in to Google, CutPilot reuses this model’s tab or creates it if missing.
             </p>
           )}
           <div className="team-option">
@@ -456,7 +484,7 @@ export default function TeamTracking({
               !blocked &&
               remote &&
               (remote.stepShared ? (
-                <span>The team already has this CAD version.</span>
+                <span>STEP files are available. Part placements are checked when loading team cuts.</span>
               ) : (
                 shareStep &&
                 (remote.stepBytes ? (
@@ -488,7 +516,7 @@ export default function TeamTracking({
             <p>
               {pending
                 ? 'Sync pending Google Sheets edits first.'
-                : 'Continuing switches tracking to GitHub. Publish a report in Cut tracker to import Google Sheets edits automatically.'}
+                : 'GitHub will track cuts. Keep the spreadsheet link above to import edits from the same tab. Preview differences in Cut tracker before publishing.'}
             </p>
           )}
           {reportIssue && (
@@ -520,7 +548,7 @@ export default function TeamTracking({
             ) : (
               <button
                 className="primary"
-                disabled={busy || paused || blocked || pending || (!joining && invalidLink)}
+                disabled={busy || paused || blocked || pending || invalidLink}
                 onClick={submit}
               >
                 {busy

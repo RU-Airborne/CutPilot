@@ -1185,7 +1185,7 @@ it('remembers STEP opt-out across syncs and skips a teammate’s matching upload
   });
   expect(vi.mocked(api.productionWrite).mock.calls[1][4]).toBe(true);
   await click('.team-button');
-  expect(host.querySelector('.team-dialog')?.textContent).toContain('team already has this CAD version');
+  expect(host.querySelector('.team-dialog')?.textContent).toContain('STEP files are available');
   await named('Sync now');
   expect(api.productionWrite).toHaveBeenCalledTimes(2);
 });
@@ -1434,17 +1434,62 @@ it('accepts a signed-in SolidLocker handoff with the exact branch and path', asy
   expect(host.querySelector('[data-testid="viewer"]')?.getAttribute('data-parts')).toBe('2');
 });
 
-it.each(['settings', 'tracker'])('offers Google sign-in without JSON from %s after GitHub sign-in', async (page) => {
+it.each(['settings', 'tracker'])(
+  'offers Google sign-in without JSON from %s after GitHub sign-in',
+  async (page) => {
+    vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+    api.googleConfigure = vi.fn();
+    api.googleSignIn = vi
+      .fn()
+      .mockResolvedValue({ configured: true, signedIn: true, email: 'test@example.com' });
+    await render(project());
+    await click('[data-page="' + page + '"]');
+    if (page === 'tracker') await click('.sheet-trigger');
+    const setup = host.querySelector('.sheets-setup')!;
+    expect(setup.textContent).not.toContain('Choose client JSON');
+    await named('Sign in with Google', setup);
+    expect(api.googleSignIn).toHaveBeenCalledOnce();
+    expect(api.googleConfigure).not.toHaveBeenCalled();
+    expect(setup.textContent).toContain('test@example.com');
+  }
+);
+it('retries placement mismatches with shared STEP and retains the linked Sheet on join', async () => {
+  const { snapshot } = await import('./production');
+  const p = preparedProject(),
+    shared = structuredClone(p);
+  const spreadsheetId = 'Z'.repeat(32);
+  p.googleSheet = {
+    spreadsheetId,
+    title: 'Laser',
+    url: 'https://docs.google.com/spreadsheets/d/' + spreadsheetId + '/edit#gid=3',
+    partSheetId: 3,
+    logSheetId: 4,
+    keys: [],
+  };
+  p.parts[0].instances![0].id = 'different-local-id';
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
-  api.googleConfigure = vi.fn();
-  api.googleSignIn = vi.fn().mockResolvedValue({ configured: true, signedIn: true, email: 'test@example.com' });
-  await render(project());
-  await click('[data-page="' + page + '"]');
-  if (page === 'tracker') await click('.sheet-trigger');
-  const setup = host.querySelector('.sheets-setup')!;
-  expect(setup.textContent).not.toContain('Choose client JSON');
-  await named('Sign in with Google', setup);
-  expect(api.googleSignIn).toHaveBeenCalledOnce();
-  expect(api.googleConfigure).not.toHaveBeenCalled();
-  expect(setup.textContent).toContain('test@example.com');
+  vi.mocked(api.googleStatus).mockResolvedValue({
+    signedIn: true,
+    email: 'user@example.com',
+    configured: true,
+  });
+  api.githubPrepare = vi.fn().mockResolvedValue(shared);
+  api.productionRead = vi
+    .fn()
+    .mockResolvedValue({ head: 'team', stepShared: true, assembly: snapshot(shared) });
+  api.productionWrite = vi.fn().mockResolvedValue({ head: 'joined' });
+  api.googleReport = vi.fn().mockResolvedValue({ spreadsheetId, url: p.googleSheet.url });
+  await render(p);
+  await click('.team-button');
+  expect(host.querySelector<HTMLInputElement>('.team-dialog input[type=url]')?.value).toContain(
+    spreadsheetId
+  );
+  await named('Load team version');
+  expect(api.githubPrepare).toHaveBeenCalledWith(expect.anything(), p.gitSource!.preparedCommit, true);
+  expect(api.googleReport).toHaveBeenCalledWith(
+    spreadsheetId,
+    expect.objectContaining({ teamBase: expect.anything() }),
+    'ensure'
+  );
+  expect(host.querySelector('.team-dialog')).toBeNull();
 });
