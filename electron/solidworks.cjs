@@ -75,6 +75,7 @@ async function prepare(
   const model = { ...selection, ...snapshot };
   const scope = crypto.createHash('sha256').update(selection.repository.toLowerCase()).digest('hex');
   const cache = path.join(directory, 'conversion-v1', scope);
+  let stepFailure = '';
   if (production) {
     report({ message: 'Looking for matching STEP files' });
     const temp = path.join(directory, 'solidworks', crypto.randomUUID());
@@ -83,29 +84,22 @@ async function prepare(
       const manifest = await steps.reuse(production, model, temp, team);
       if (manifest) {
         report({ message: 'Reusing matching STEP files and assembly placements' });
-        if (team) {
-          const { assembly } = await production.read({ ...model, configuration: manifest.configuration });
-          if (!assembly || !Object.entries(assembly.files).every(([file, sha]) => model.files[file] === sha))
-            throw new Error('The shared CAD changed. Check for updates before joining.');
-          manifest.teamParts = assembly.parts.map(({ key, revision, geometry, placements }) => ({
-            key,
-            revision,
-            geometry,
-            placements,
-          }));
-        } else manifest.profileCache = path.join(cache, 'profiles');
+        if (!team) manifest.profileCache = path.join(cache, 'profiles');
         const project = await cad({ action: 'import-native', manifest, source: model }, report);
         if (project.parts?.length && !project.partialImport && !project.exportBlocked) return project;
+        throw new Error(project.sourceWarnings?.[0] || 'The STEP export did not load completely.');
       }
       if (team) throw new Error('Could not load the complete shared STEP export. Check for CAD updates.');
     } catch (error) {
       if (team) throw error;
+      stepFailure = 'STEP import failed. ' + error.message;
       report({ message: 'Could not reuse STEP files. Checking the original CAD.' });
     } finally {
       await fs.rm(temp, { recursive: true, force: true }).catch(() => {});
     }
   }
   if (process.platform !== 'win32') {
+    if (stepFailure) throw new Error(stepFailure);
     if (commit) throw new Error('Prepare this assembly on Windows with SolidWorks installed.');
     return {
       version: 1,
@@ -123,10 +117,10 @@ async function prepare(
     };
   }
   report({ message: 'Checking the local CAD cache' });
-  const cached = await github.materialize(selection, snapshot, report);
   const work = path.join(directory, 'solidworks', crypto.randomUUID());
   await fs.mkdir(work, { recursive: true });
   try {
+    const cached = await github.materialize(selection, snapshot, report);
     // SolidWorks may rewrite reference locations in this disposable copy.
     // The original checkout and immutable GitHub snapshot are never modified.
     report({ message: 'Copying CAD files to the working folder' });
@@ -153,6 +147,9 @@ async function prepare(
     if (project.parts?.length && !project.partialImport && !project.exportBlocked)
       await steps.remember(directory, project.gitSource, manifest).catch(() => {});
     return project;
+  } catch (error) {
+    const reason = stepFailure || 'No matching shared STEP export for this CAD revision.';
+    throw new Error(reason + ' SolidWorks preparation failed. ' + error.message);
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   }

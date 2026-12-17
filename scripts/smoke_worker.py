@@ -19,6 +19,32 @@ def call(request):
     return result["result"]
 
 
+# Exercise the native import mode used by GitHub STEP downloads on a machine
+# without SolidWorks, including when running the installed Windows worker.
+part = "Training.SLDPRT"
+assembly = "Training.SLDASM"
+key = part + "\nDefault"
+shared = call({
+    "action": "import-native",
+    "source": {
+        "repository": "sample/plane", "branch": "main", "assembly": assembly,
+        "commit": "a" * 40, "files": {assembly: "b" * 40, part: "c" * 40},
+    },
+    "manifest": {
+        "configuration": "Default", "assemblyFiles": [assembly],
+        "definitions": [{
+            "key": key, "configuration": "Default", "path": part,
+            "dependencies": [part], "step": str(root / "examples/training-wing.step"),
+        }],
+        "occurrences": [{
+            "key": key, "name": "Training-1",
+            "frame": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        }],
+    },
+})
+assert not shared["partialImport"] and not shared["exportBlocked"]
+assert sum(len(p["instances"]) for p in shared["parts"]) == 10
+
 project = call({"action": "import", "path": str(root / "examples/training-wing.step")})
 project = call({"action": "prepare-project", "project": project})
 assert len(project["parts"]) == 3

@@ -160,6 +160,7 @@ if (primary)
     const github = new GitHub(githubAccount, app.getPath('userData'));
     const production = new (require('./production.cjs').Production)(github);
     register('production-read', (source) => production.read(source));
+    register('share-step', (source, head) => production.shareStep(source, head));
     register('production-write', (source, head, assembly, sheet, step) =>
       production.write(source, head, assembly, sheet, step)
     );

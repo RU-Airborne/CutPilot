@@ -20,7 +20,7 @@ import { validateProject } from '../model';
 import { saveWorkspace } from '../storage';
 import type { Project } from '../types';
 
-type Mode = 'check' | 'share' | 'join' | 'sync';
+type Mode = 'check' | 'step' | 'share' | 'join' | 'sync';
 type Publish = { sheet?: string };
 const sheetUrl = (id?: string) => (id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit' : '');
 function sheetId(value: string) {
@@ -116,6 +116,17 @@ export default function TeamTracking({
     if (!signedIn || !api?.productionRead || paused) return;
     setBusy(true);
     try {
+      if (mode === 'step') {
+        if (blocked || !remote?.stepBytes) return;
+        const response = await api.shareStep(source, remote.head);
+        const result = await api.productionRead(source);
+        setRemote(result);
+        if (response.conflict && !result.stepShared)
+          throw new Error('Team data changed. Review the latest status and try sharing STEP files again.');
+        if (!result.stepShared) throw new Error('Could not verify the shared STEP files. Check for CAD updates.');
+        setError('');
+        return;
+      }
       if (mode !== 'check' && (blocked || pending))
         throw new Error('Finish CAD preparation and sync pending Google Sheets changes first.');
       const local = mode === 'check' ? null : snapshot(project);
@@ -485,25 +496,35 @@ export default function TeamTracking({
               remote &&
               (remote.stepShared ? (
                 <span>STEP files are available. Part placements are checked when loading team cuts.</span>
-              ) : (
-                shareStep &&
-                (remote.stepBytes ? (
+              ) : remote.stepBytes ? (
+                <>
                   <span>Ready to share · {(remote.stepBytes / 1048576).toFixed(1)} MB</span>
-                ) : (
-                  <>
-                    {prepareStep && (
-                      <button
-                        disabled={busy || paused}
-                        onClick={() => {
-                          dialog.current?.close();
-                          void prepareStep();
-                        }}
-                      >
-                        Prepare STEP files in SolidWorks
+                  {!active && (
+                    <>
+                      <button disabled={busy || paused} onClick={() => void operate.current('step')}>
+                        Share STEP files only
                       </button>
-                    )}
-                  </>
-                ))
+                      <span>Anyone with repository access can open the model. Cuts and Sheets stay unchanged.</span>
+                    </>
+                  )}
+                </>
+              ) : project.sourceWarnings?.some((s) => /rebuild incomplete|did not rebuild/i.test(s)) ? (
+                <span>Resolve the SolidWorks rebuild warnings before sharing STEP files.</span>
+              ) : (
+                <>
+                  {remote.stepOutdated && <span>The shared STEP files are for an older CAD revision.</span>}
+                  {prepareStep && (
+                    <button
+                      disabled={busy || paused}
+                      onClick={() => {
+                        dialog.current?.close();
+                        void prepareStep();
+                      }}
+                    >
+                      Prepare STEP files in SolidWorks
+                    </button>
+                  )}
+                </>
               ))}
           </div>
           {active && (

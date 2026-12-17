@@ -324,6 +324,8 @@ it('keeps the GitHub viewer in Cut tracker on Mac before and after opening prepa
   await named('Cut tracker', host.querySelector('.navrail')!);
   expect(host.querySelector('[data-testid="viewer"]')).toBe(viewer);
   expect(viewer.getAttribute('data-model')).toBe('Plane');
+  await named('Check for shared STEP', viewer);
+  expect(githubCheck).toHaveBeenCalledOnce();
   expect(host.querySelector('.sheet-trigger')?.getAttribute('title')).toBe('team/plane');
   expect(host.querySelector('.queue-empty')?.textContent).toBe('Waiting for the prepared part list');
   expect(host.querySelector('.production-summary')).toBeNull();
@@ -1155,6 +1157,36 @@ it('shares only the pasted Sheets ID and includes prepared STEP files by default
   expect(JSON.stringify(args)).not.toContain('resourcekey');
   await click('.sheet-trigger');
   expect(host.querySelector('.tracker-connection')?.textContent).toContain('Open spreadsheet');
+});
+it('shares only STEP files without joining an older tracker or publishing the local sheet', async () => {
+  const { snapshot } = await import('./production');
+  const p = preparedProject();
+  const spreadsheetId = 'A'.repeat(32);
+  p.googleSheet = {
+    spreadsheetId,
+    title: 'Laser',
+    url: 'https://docs.google.com/spreadsheets/d/' + spreadsheetId + '/edit',
+    partSheetId: 3,
+    logSheetId: 4,
+    keys: [],
+  };
+  const assembly = { ...snapshot(p), commit: 'a'.repeat(40) };
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  api.productionRead = vi.fn().mockResolvedValue({ head: 'old', stepBytes: 500, assembly });
+  api.productionWrite = vi.fn();
+  api.shareStep = vi.fn(async () => {
+    vi.mocked(api.productionRead).mockResolvedValue({ head: 'new', stepShared: true, assembly });
+    return { head: 'new' };
+  });
+  await render(p);
+  await click('.team-button');
+  await named('Share STEP files only');
+  expect(api.shareStep).toHaveBeenCalledWith(expect.objectContaining({ assembly: p.gitSource!.assembly }), 'old');
+  expect(JSON.stringify(vi.mocked(api.shareStep).mock.calls)).not.toContain(spreadsheetId);
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  expect(host.querySelector('.team-dialog')?.textContent).toContain('STEP files are available');
+  expect(host.querySelector('.team-dialog')?.textContent).toContain('Load team version');
+  expect(host.querySelector<HTMLInputElement>('.team-dialog input[type=url]')?.value).toContain(spreadsheetId);
 });
 it('remembers STEP opt-out across syncs and skips a teammate’s matching upload on retry', async () => {
   const p = preparedProject();

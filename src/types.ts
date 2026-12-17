@@ -270,6 +270,7 @@ export interface Bridge {
   showProjectFolder(): Promise<void>;
   subassemblyCuts(source: GitSource): Promise<import('./production').ChildAssembly[]>;
   productionRead(source: GitSelection): Promise<import('./production').Remote>;
+  shareStep(source: GitSource, head: string | null): Promise<{ head?: string; conflict?: boolean }>;
   productionWrite(
     source: GitSelection,
     head: string | null,

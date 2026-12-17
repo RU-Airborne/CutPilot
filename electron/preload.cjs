@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld(
     showProjectFolder: () => invoke('show-project-folder'),
     subassemblyCuts: (source) => invoke('subassembly-cuts', source),
     productionRead: (source) => invoke('production-read', source),
+    shareStep: (source, head) => invoke('share-step', source, head),
     productionWrite: (source, head, assembly, sheet, step) =>
       invoke('production-write', source, head, assembly, sheet, step),
     nextLaunch: () => invoke('next-launch'),

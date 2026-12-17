@@ -217,14 +217,49 @@ async function reuse(production, source, work, sharedOnly = false) {
   });
   const data = await bytes(response, limit);
   requireValid(oid(data) === id);
-  return unpack(data, key, source, source.files, work);
+  const manifest = await unpack(data, key, source, source.files, work);
+  // Read placements and STEP bytes from the same tracking commit. A fresh
+  // computer may produce different tessellation hashes on its first import.
+  const rows = doc.assemblies.filter(
+    (a) =>
+      a.branch === source.branch &&
+      a.assembly === source.assembly &&
+      (a.configuration || '') === manifest.configuration
+  );
+  const assembly = rows[0];
+  if (
+    rows.length === 1 &&
+    assembly.files?.[source.assembly] &&
+    Object.entries(assembly.files).every(([file, sha]) => source.files[file] === sha) &&
+    assembly.parts.length <= 1000 &&
+    assembly.parts.every(
+      (p) =>
+        typeof p?.key === 'string' &&
+        /^[a-f0-9]{64}$/.test(p.revision) &&
+        /^[a-f0-9]{64}$/.test(p.geometry) &&
+        Array.isArray(p.placements) &&
+        p.placements.every((id) => typeof id === 'string')
+    )
+  ) {
+    manifest.teamParts = assembly.parts.map(({ key, revision, geometry, placements }) => ({
+      key,
+      revision,
+      geometry,
+      placements,
+    }));
+  }
+  if (sharedOnly && !manifest.teamParts)
+    throw new Error('The shared CAD changed. Check for updates before joining.');
+  return manifest;
 }
 async function status(root, source, data) {
   if (!source.files) return {};
   if (sharedKey(source, data)) return { stepShared: true };
   const { file } = await local(root, source);
   const stat = await fs.stat(file).catch(() => null);
-  return { stepBytes: stat?.size || 0 };
+  const index = data.stepModels?.[slotFor(source)];
+  const changed = index && data.steps?.[index.key] && !matches(source, index);
+  return { stepBytes: stat?.size || 0, ...(changed ? { stepOutdated: true } : {}) };
 }
 async function upload(github, source, commit, send) {
   const snapshot = await github.snapshot(source.repository, commit);

@@ -563,22 +563,25 @@ export default function App() {
           <p>
             {githubSync.preparing
               ? 'The 3D view will update when preparation finishes.'
-              : githubAccount.canPrepare
-                ? 'Prepare this model in SolidWorks or open a previously prepared CutPilot project.'
-                : 'Check for shared STEP files or open a prepared .cutpilot project.'}
+              : githubSync.error ||
+                (githubAccount.canPrepare
+                  ? 'Check for a shared STEP export or prepare this model in SolidWorks.'
+                  : 'Check for shared STEP files or open a prepared .cutpilot project.')}
           </p>
           {!githubSync.preparing && (
             <div className="viewer-prompt-actions">
-              {githubAccount.canPrepare && (
-                <button
-                  disabled={!!busy || githubSync.checking}
-                  onClick={() =>
-                    githubAccount.signedIn ? void githubSync.check() : showGitHub(undefined, true)
-                  }
-                >
-                  {githubAccount.signedIn ? 'Prepare model' : 'Sign in to prepare'}
-                </button>
-              )}
+              <button
+                disabled={!!busy || githubSync.checking}
+                onClick={() =>
+                  githubAccount.signedIn ? void githubSync.check() : showGitHub(undefined, true)
+                }
+              >
+                {!githubAccount.signedIn
+                  ? 'Sign in to prepare'
+                  : githubAccount.canPrepare
+                    ? 'Prepare model'
+                    : 'Check for shared STEP'}
+              </button>
               <button disabled={!!busy} onClick={() => void replace('open')}>
                 Open prepared project…
               </button>
@@ -698,7 +701,7 @@ export default function App() {
               {warnings.map((message, index) => (
                 <p key={index}>{message}</p>
               ))}
-              {project.gitSource && githubAccount.canPrepare && githubAccount.signedIn && (
+              {project.gitSource && githubAccount.signedIn && (
                 <button disabled={!!busy || githubSync.checking} onClick={() => void githubSync.check()}>
                   Retry CAD update
                 </button>

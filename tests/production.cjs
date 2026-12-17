@@ -258,7 +258,13 @@ test('STEP sharing defaults on, tracks model dependencies and rebuilds placement
   };
   const client = new Production(github);
   assert.ok((await client.read(model)).stepBytes > 0);
-  const assembly = { ...row, configuration: 'Default' };
+  const trackingRow = { key, revision: 'b'.repeat(64), geometry: 'a'.repeat(64), placements: ['occurrence'] };
+  const assembly = {
+    ...row,
+    configuration: 'Default',
+    files: model.files,
+    parts: [{ ...trackingRow, notes: 'private-note' }],
+  };
   await client.write(model, null, assembly, undefined, false);
   assert.deepEqual(
     tree.map((entry) => entry.path),
@@ -288,6 +294,7 @@ test('STEP sharing defaults on, tracks model dependencies and rebuilds placement
     cad: async (request) => {
       assert.equal(request.source.commit, sha(12));
       assert.deepEqual(request.manifest.occurrences, manifest.occurrences);
+      assert.deepEqual(request.manifest.teamParts, [trackingRow]);
       const local = request.manifest.definitions[0].step;
       assert.ok(local.startsWith(second.directory));
       assert.equal(await fs.readFile(local, 'utf8'), data);
@@ -295,6 +302,13 @@ test('STEP sharing defaults on, tracks model dependencies and rebuilds placement
     },
   });
   assert.equal(result.parts.length, 1);
+  const outdated = { ...model, files: { ...model.files, [file]: sha(25) } };
+  assert.equal((await steps.status(second.directory, outdated, document)).stepOutdated, true);
+  const previous = document.assemblies[0];
+  document.assemblies[0] = { ...previous, files: outdated.files };
+  assert.equal((await steps.reuse(production, model)).teamParts, undefined);
+  await assert.rejects(steps.reuse(production, model, undefined, true), /shared CAD changed/);
+  document.assemblies[0] = previous;
   for (const change of [
     { branch: 'design/two' },
     { files: { ...model.files, [file]: sha(22) } },
@@ -338,6 +352,21 @@ test('STEP sharing defaults on, tracks model dependencies and rebuilds placement
   await client.write(secondBranch, sha(6), { ...revised, branch: secondBranch.branch });
   assert.notEqual(tree[1].path, slotPath);
   assert.equal(Object.keys(document.steps).length, 2);
+  const next = { ...model, preparedCommit: model.commit };
+  const tracker = { ...first, spreadsheetId: 'X'.repeat(32) };
+  client.load = async () => ({ head: sha(7), data: tracker });
+  assert.deepEqual(await client.shareStep(next, sha(6)), { conflict: true });
+  await assert.rejects(client.shareStep({ ...next, preparedCommit: sha(8) }, sha(7)), /latest CAD/);
+  await assert.rejects(client.shareStep({ ...next, commit: sha(8), preparedCommit: sha(8) }, sha(7)), /updates/);
+  assert.equal(uploads, 3);
+  await client.shareStep(next, sha(7));
+  assert.equal(uploads, 4);
+  assert.deepEqual(tree.map((entry) => entry.path), ['production.json', slotPath]);
+  assert.deepEqual(document.assemblies, tracker.assemblies);
+  assert.equal(document.spreadsheetId, tracker.spreadsheetId);
+  client.load = async () => ({ head: sha(8), data: document });
+  assert.deepEqual(await client.shareStep(next, sha(8)), { head: sha(8) });
+  assert.equal(uploads, 4);
   assert.equal((await steps.status(folder, model, document)).stepShared, true);
 });
 

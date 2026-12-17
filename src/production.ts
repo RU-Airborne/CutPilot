@@ -79,6 +79,7 @@ export interface Remote {
   assembly?: Assembly;
   spreadsheetId?: string;
   stepShared?: boolean;
+  stepOutdated?: boolean;
   stepBytes?: number;
 }
 export const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

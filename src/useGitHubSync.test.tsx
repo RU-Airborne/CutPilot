@@ -49,11 +49,11 @@ const snapshot = (p: Project): GitSnapshot => ({
   files: p.gitSource!.files,
   checkedAt: '2026-12-01T13:00:00Z',
 });
-function Harness() {
+function Harness({ canPrepare = true }: { canPrepare?: boolean }) {
   const [p, setP] = useState(project);
   current = p;
   replace = setP;
-  sync = useGitHubSync(p, setP, true, { signedIn: true, login: 'pilot', canPrepare: true }, false);
+  sync = useGitHubSync(p, setP, true, { signedIn: true, login: 'pilot', canPrepare }, false);
   return null;
 }
 beforeEach(() => {
@@ -168,4 +168,31 @@ it('refreshes an older display mesh once without invalidating unchanged cutting 
   expect(current.cutHistory).toHaveLength(0);
   await act(async () => vi.advanceTimersByTimeAsync(60000));
   expect(prepare).toHaveBeenCalledTimes(1);
+});
+it.each([true, false])('uses STEP uploaded later for the same commit (Windows %s)', async (canPrepare) => {
+  const p = project();
+  const changed = {
+    ...snapshot(p),
+    commit: 'e'.repeat(40),
+    files: { ...p.gitSource!.files, 'part.sldprt': 'f'.repeat(40) },
+  };
+  const prepared = { ...p, gitSource: { ...p.gitSource!, ...changed, preparedCommit: changed.commit } };
+  const prepare = vi.fn().mockResolvedValue(prepared);
+  if (canPrepare) prepare.mockRejectedValueOnce(new Error('SolidWorks unavailable'));
+  const read = vi.fn().mockResolvedValue({ head: 'old', stepOutdated: true });
+  window.cutpilot = {
+    githubCheck: vi.fn().mockResolvedValue(changed),
+    productionRead: read,
+    githubPrepare: prepare,
+  } as unknown as Bridge;
+  await act(async () => root.render(<Harness canPrepare={canPrepare} />));
+  await act(async () => vi.advanceTimersByTimeAsync(60000));
+  expect(prepare).toHaveBeenCalledTimes(canPrepare ? 1 : 0);
+  if (!canPrepare) expect(sync.error).toContain('predates');
+  read.mockResolvedValue({ head: 'new', stepShared: true });
+  await act(async () => vi.advanceTimersByTimeAsync(60000));
+  expect(current.gitSource!.preparedCommit).toBe(changed.commit);
+  expect(sync.error).toBe('');
+  await act(async () => vi.advanceTimersByTimeAsync(60000));
+  expect(prepare).toHaveBeenCalledTimes(canPrepare ? 2 : 1);
 });

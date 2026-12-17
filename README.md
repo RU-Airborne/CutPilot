@@ -47,6 +47,7 @@ When you finish cutting pieces for a part, log it in the **Cut tracker**. Whoeve
 * **Can't export a part:** Make sure it isn't excluded, has a valid profile and stock selected, and is marked ready. If GitHub has a newer CAD revision, finish preparing that first.
 * **Part was automatically excluded:** CutPilot looks for flat parts with through-cuts. Complex 3D geometry or large steps probably need a different process.
 * **Counts don't match between two computers:** Check that you're both on the same repo, branch, file, and configuration, that both loaded the team version, and that any source subassemblies have been synced.
+* **A teammate cannot open the model without SolidWorks.** Check the repository, branch and assembly path on both computers. On the SolidWorks computer, open the latest assembly and resolve any rebuild warnings. In **Team sync**, use **Share STEP files only** before joining a tracker to keep local cuts and Google Sheets unchanged. Each assembly needs its own export, including the full assembly. On the other computer, reopen the model from GitHub or choose **Check for shared STEP**.
 * **SolidWorks keeps reopening:** A modified dependency can invalidate the cached export. Close any local copies of those CAD files, re-prepare the model, and share the new STEP files if your team uses them.
 
 ## Building from source

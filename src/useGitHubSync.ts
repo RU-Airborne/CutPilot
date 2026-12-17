@@ -14,7 +14,8 @@ export function useGitHubSync(
   const current = useRef(project);
   current.current = project;
   const running = useRef(false),
-    attempted = useRef('');
+    attempted = useRef(''),
+    triedShared = useRef('');
   const [checking, setChecking] = useState(false),
     [preparing, setPreparing] = useState(false),
     [error, setError] = useState('');
@@ -39,10 +40,24 @@ export function useGitHubSync(
         const attempt = identity + snapshot.commit;
         const retryIncomplete =
           manual && (observed.partialImport || observed.exportBlocked || !observed.parts.length);
-        if ((refreshNeeded || retryIncomplete || exportStep) && (manual || attempted.current !== attempt)) {
-          if (!account.canPrepare) {
+        if (refreshNeeded || retryIncomplete || exportStep) {
+          // A teammate can publish a STEP export without changing the CAD branch.
+          // Retry once when it appears, without repeatedly launching SolidWorks.
+          const retry = !manual && attempted.current === attempt;
+          if (retry && (triedShared.current === attempt || !api.productionRead)) return;
+          if (!account.canPrepare || retry) {
             const available = await api.productionRead(observed.gitSource!);
-            if (!available.stepShared || sourceIdentity(current.current) !== identity) return;
+            if (sourceIdentity(current.current) !== identity) return;
+            if (!available.stepShared) {
+              if (!account.canPrepare)
+                setError(
+                  available.stepOutdated
+                    ? 'The shared STEP export predates this CAD revision. Prepare and share the updated assembly from SolidWorks.'
+                    : 'No matching STEP export for this model and branch. Share it from Team sync on a computer with SolidWorks.'
+                );
+              return;
+            }
+            triedShared.current = attempt;
           }
           attempted.current = attempt;
           setPreparing(true);
@@ -71,6 +86,7 @@ export function useGitHubSync(
   useEffect(() => {
     setError('');
     attempted.current = '';
+    triedShared.current = '';
   }, [identity]);
   useEffect(() => {
     if (!loaded || !identity || !enabled || paused) return;

@@ -147,6 +147,21 @@ class Production {
       ...(await steps.status(this.github.directory, source, data)),
     };
   }
+  // Publish geometry independently of joining or migrating the cut tracker.
+  async shareStep(source, expected) {
+    const repo = selection(source);
+    if (!hash.test(source.commit) || source.commit !== source.preparedCommit)
+      throw new Error('Prepare the latest CAD before sharing STEP files.');
+    const state = await this.load(repo);
+    if (expected !== state.head) return { conflict: true };
+    const snapshot = await this.github.snapshot(repo, source.branch);
+    if (snapshot.commit !== source.commit)
+      throw new Error('Check for CAD updates before sharing STEP files.');
+    const status = await steps.status(this.github.directory, { ...source, files: snapshot.files }, state.data);
+    if (status.stepShared) return { head: state.head };
+    if (!status.stepBytes) throw new Error('Prepare STEP files in SolidWorks before sharing.');
+    return this.#commit(source, state, { ...state.data }, { stepCommit: snapshot.commit, stepOnly: true });
+  }
   async write(source, expected, assembly, spreadsheetId, includeStep = true) {
     const repo = selection(source),
       base = '/repos/' + repo;
@@ -178,6 +193,14 @@ class Production {
           },
           repo
         );
+    return this.#commit(source, { head, data, needsReadme, obsolete }, next, {
+      stepCommit: sendStep ? assembly.commit : undefined,
+      readmeOnly,
+    });
+  }
+  async #commit(source, { head, data, needsReadme, obsolete = [] }, next, { stepCommit, readmeOnly, stepOnly }) {
+    const repo = selection(source),
+      base = '/repos/' + repo;
     const send = async (route, body, method = 'POST') =>
       (
         await this.github.request(base + route, {
@@ -189,15 +212,16 @@ class Production {
     const parent = head ? await this.github.json(base + '/git/commits/' + head) : null;
     if (head && !hash.test(parent?.tree?.sha)) throw new Error('Cannot verify tracking history.');
     const entries = [];
-    if (sendStep) {
-      const { slot, model, entry } = await steps.upload(this.github, source, assembly.commit, send);
+    if (stepCommit) {
+      const { slot, model, entry } = await steps.upload(this.github, source, stepCommit, send);
       const previous = data.stepModels?.[slot];
       next.stepModels = { ...data.stepModels, [slot]: model };
       next.steps = { ...data.steps, [model.key]: entry.sha };
       if (previous && previous.key !== model.key) delete next.steps[previous.key];
       // v0.5.0 named exports by revision. Only remove a legacy file when
       // the prior CAD snapshot proves it belongs to this branch and model.
-      for (const key of previous?.legacy ? [...obsolete, previous.key] : obsolete) {
+      const cleanup = stepOnly ? [] : previous?.legacy ? [...obsolete, previous.key] : obsolete;
+      for (const key of cleanup) {
         entries.push({ path: 'step/' + key + '.json.gz', type: 'blob', mode: '100644', sha: null });
         if (key !== model.key) delete next.steps[key];
       }
@@ -216,7 +240,9 @@ class Production {
     const tree = await send('/git/trees', { base_tree: parent?.tree?.sha, tree: entries });
     const message = readmeOnly
       ? '[via CutPilot] Add tracking branch README'
-      : '[via CutPilot] Update cutting progress for ' + source.assembly;
+      : stepOnly
+        ? '[via CutPilot] Share STEP files for ' + source.assembly
+        : '[via CutPilot] Update cutting progress for ' + source.assembly;
     const commit = await send('/git/commits', { message, tree: tree.sha, parents: head ? [head] : [] });
     if (!hash.test(commit.sha)) throw new Error('Invalid tracking commit.');
     try {
@@ -230,7 +256,7 @@ class Production {
       head: commit.sha,
       data: next,
       needsReadme: false,
-      obsolete: sendStep ? [] : obsolete,
+      obsolete: stepCommit && !stepOnly ? [] : obsolete,
     });
     return { head: commit.sha };
   }
