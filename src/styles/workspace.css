@@ -640,15 +640,6 @@
   max-width: none;
   margin: 0 10px 10px;
 }
-.tracker-browser .tracker-import {
-  margin: 0 10px 10px;
-  min-height: 32px;
-  font-size: 0.82rem;
-  background: transparent;
-}
-.tracker-browser .tracker-import:hover {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-}
 .workbench .back-to-review:hover {
   background: var(--bg);
 }

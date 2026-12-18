@@ -983,6 +983,21 @@ it.each([
   }
 );
 
+function syncPreference(p: Project) {
+  const source = p.gitSource!;
+  return (
+    'cutpilot.team.' +
+    JSON.stringify([
+      source.repository.toLowerCase(),
+      source.branch,
+      source.assembly,
+      source.configuration || '',
+    ])
+  );
+}
+function optOut(p: Project) {
+  localStorage.setItem(syncPreference(p), 'off');
+}
 function preparedProject() {
   const p = project('main'),
     file = 'Rib.SLDPRT';
@@ -1225,8 +1240,7 @@ it('checks GitHub every 15 seconds and sends edits 30 seconds after the first ch
     return { head: 'published' };
   });
   await render(p);
-  await click('.team-button');
-  await named('Sync cuts and STEP files');
+
   vi.mocked(api.productionRead).mockClear();
   const advance = async (ms: number) =>
     act(async () => {
@@ -1259,8 +1273,7 @@ it('changes the live team check interval and batches edits independently', async
     return { head: 'published' };
   });
   await render(p);
-  await click('.team-button');
-  await named('Sync cuts and STEP files');
+
   await click('[data-page="settings"]');
   const interval = host.querySelector('[aria-label="Team sync check interval"]')!;
   const delay = host.querySelector('[aria-label="Team sync edit delay"]')!;
@@ -1329,6 +1342,95 @@ function signInTeam() {
   });
 }
 
+it('joins GitHub automatically, shows the connected tracker and keeps the opt-out when reopened', async () => {
+  const { snapshot } = await import('./production');
+  const p = preparedProject(),
+    spreadsheetId = 'A'.repeat(32);
+  p.parts[0].cut = 0;
+  const team = snapshot(p);
+  team.parts[0].cut = 2;
+  signInTeam();
+  api.productionRead = vi
+    .fn()
+    .mockResolvedValue({ head: 'team', assembly: team, spreadsheetId, stepShared: true });
+  api.productionWrite = vi.fn();
+  api.googleReport = vi.fn().mockResolvedValue(sheetFixture(p, spreadsheetId).link);
+  api.googleFind = vi.fn().mockResolvedValue(null);
+  await render(p);
+  await named('Save', host.querySelector('.ghbar')!);
+  expect(vi.mocked(api.saveProject).mock.lastCall![0].parts[0].cut).toBe(2);
+  await click('.team-button');
+  expect(host.querySelector('.github-section .sync-badge')?.textContent).toBe('In sync');
+  expect(host.querySelector('.team-sheets .sync-badge')?.textContent).toBe('Connected');
+  await named('Stop sync');
+  expect(localStorage.getItem(syncPreference(p))).toBe('off');
+  vi.mocked(api.openProject).mockResolvedValueOnce({
+    ...structuredClone(p),
+    importedAt: '2026-12-18T00:00:00Z',
+  });
+  await act(async () => vi.mocked(api.onMenuAction).mock.calls[0][0]('open'));
+  await click('.team-button');
+  expect(host.querySelector('.github-section .sync-badge')?.textContent).toBe('Off');
+  expect(api.productionWrite).not.toHaveBeenCalled();
+});
+it('keeps divergent local cuts until the operator explicitly chooses team counts', async () => {
+  const { snapshot } = await import('./production');
+  const p = preparedProject(),
+    team = snapshot(p);
+  team.parts[0].cut = 2;
+  signInTeam();
+  const spreadsheetId = 'C'.repeat(32);
+  api.productionRead = vi
+    .fn()
+    .mockResolvedValue({ head: 'team', assembly: team, stepShared: true, spreadsheetId });
+  api.googleReport = vi.fn().mockResolvedValue(sheetFixture(p, spreadsheetId).link);
+  api.productionWrite = vi.fn();
+  await render(p);
+  await named('Save', host.querySelector('.ghbar')!);
+  expect(vi.mocked(api.saveProject).mock.lastCall![0].parts[0].cut).toBe(1);
+  await click('.team-button');
+  expect(host.querySelector('.github-error')?.textContent).toContain('Local cut counts differ');
+  await named('Use team counts');
+  await named('Save', host.querySelector('.ghbar')!);
+  expect(vi.mocked(api.saveProject).mock.lastCall![0].parts[0].cut).toBe(2);
+  expect(api.productionWrite).not.toHaveBeenCalled();
+});
+it('never shares a private spreadsheet during automatic startup', async () => {
+  const p = preparedProject();
+  p.googleSheet = sheetFixture(p, 'P'.repeat(32)).link;
+  signInTeam();
+  api.productionRead = vi.fn().mockResolvedValue({ head: null, stepBytes: 500 });
+  api.productionWrite = vi.fn();
+  await render(p);
+  await click('.team-button');
+  expect(host.querySelector('.github-error')?.textContent).toContain('Share or unlink');
+  expect(host.querySelector('.team-sheets .sync-badge')?.textContent).toBe('Connected');
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  expect(api.productionSetSheet).not.toHaveBeenCalled();
+});
+it('starts a new GitHub tracker with existing spreadsheet totals and the prepared STEP', async () => {
+  const p = preparedProject(),
+    spreadsheetId = 'B'.repeat(32);
+  p.parts[0].cut = 0;
+  signInTeam();
+  let remote: Awaited<ReturnType<Bridge['productionRead']>> = {
+    head: 'first',
+    spreadsheetId,
+    stepBytes: 500,
+  };
+  api.productionRead = vi.fn(async () => structuredClone(remote));
+  api.googleFind = vi.fn(async () => sheetFixture(p, spreadsheetId));
+  api.googleReport = vi.fn().mockResolvedValue(sheetFixture(p, spreadsheetId).link);
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, assembly) => {
+    remote = { head: 'next', spreadsheetId, assembly, stepShared: true };
+    return { head: 'next' };
+  });
+  await render(p);
+  expect(remote.assembly?.parts[0]).toMatchObject({ name: 'Shared rib', cut: 2 });
+  expect(vi.mocked(api.productionWrite).mock.calls[0].slice(3)).toEqual([spreadsheetId, true]);
+  expect(api.productionSetSheet).not.toHaveBeenCalled();
+});
+
 it('loads the team side view without sending a personal taper preference to GitHub', async () => {
   const { snapshot } = await import('./production');
   const p = preparedProject(),
@@ -1346,8 +1448,9 @@ it('loads the team side view without sending a personal taper preference to GitH
   api.productionWrite = vi.fn();
   await render(p);
   await click('.team-button');
-  expect(host.querySelector('.github-section')?.textContent).toContain('Everyone with repository access');
-  await named('Sync cuts and STEP files');
+  expect(host.querySelector('.github-section')?.textContent).toContain('In sync');
+  expect(host.querySelector('.github-section')?.textContent).not.toContain('Everyone with repository access');
+  await click('[aria-label="Close Team sync"]');
   expect(host.querySelector('.team-dialog')).toBeNull();
   await click('[data-page="settings"]');
   const current = () => host.querySelector('[aria-label="Tapered part profile"] .active')?.textContent;
@@ -1372,6 +1475,7 @@ it('keeps spreadsheet drafts out of GitHub cut and STEP sharing', async () => {
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
   api.productionRead = vi.fn().mockResolvedValue({ head: null, stepBytes: 123456 });
   api.productionWrite = vi.fn().mockResolvedValue({ head: 'first' });
+  optOut(p);
   await render(p);
   await click('[data-page="tracker"]');
   expect(host.querySelector('.cut-tracker .sheet-trigger, .cut-tracker .queue-files')).toBeNull();
@@ -1412,6 +1516,7 @@ it('links, confirms repository-wide removal and relinks without publishing any a
     .fn()
     .mockResolvedValueOnce(sheetFixture(p, first))
     .mockResolvedValueOnce(sheetFixture(p, second));
+  optOut(p);
   await render(p);
   await click('.team-button');
   for (const id of [first, second]) {
@@ -1448,6 +1553,7 @@ it('opens a repository tracker read-only, follows a replacement and forgets the 
   api.googleFind = vi.fn(async (id) => sheetFixture(p, id));
   api.googleConnect = vi.fn();
   api.productionWrite = vi.fn();
+  optOut(p);
   await render(p);
   expect(api.googleFind).toHaveBeenCalledWith(shared, expect.objectContaining({ branch: 'main' }));
   await named('Save', host.querySelector('.ghbar')!);
@@ -1482,6 +1588,7 @@ it('shares a pre-existing local link only when requested and leaves it usable on
     .mockImplementationOnce(async () => {
       vi.mocked(api.productionRead).mockResolvedValue({ head: 'linked', spreadsheetId: id });
     });
+  optOut(p);
   await render(p);
   await click('.team-button');
   expect(api.productionSetSheet).not.toHaveBeenCalled();
@@ -1540,6 +1647,7 @@ it('shares only STEP files without joining an older tracker or publishing the lo
     vi.mocked(api.productionRead).mockResolvedValue({ head: 'new', stepShared: true, assembly });
     return { head: 'new' };
   });
+  optOut(p);
   await render(p);
   await click('.team-button');
   await named('Share STEP files only');
@@ -1566,6 +1674,7 @@ it('remembers STEP opt-out across syncs and skips a teammate’s matching upload
     remote = { ...remote, assembly: structuredClone(assembly), head: 'first' };
     return { head: 'first' };
   });
+  optOut(p);
   await render(p);
   const checkbox = '.team-dialog input[type=checkbox]';
   await click('.team-button');
@@ -1592,6 +1701,7 @@ it('joins an identical first share that arrived while the dialog was open withou
   let remote: Awaited<ReturnType<Bridge['productionRead']>> = { head: null, stepBytes: 500 };
   api.productionRead = vi.fn(async () => structuredClone(remote));
   api.productionWrite = vi.fn();
+  optOut(p);
   await render(p);
   await click('.team-button');
   const { snapshot } = await import('./production');
@@ -1631,6 +1741,7 @@ it.each([true, false])(
       vi.mocked(api.productionRead).mockResolvedValue({ head: 'first', assembly, spreadsheetId: id });
       return { head: 'first' };
     });
+    optOut(p);
     await render(p);
     await click('.team-button');
     expect(host.querySelector('.sheet-name')?.textContent).toContain(p.googleSheet.title);
@@ -1684,6 +1795,7 @@ it('picks up a team workbook while the tracker is open without connecting a Goog
     .mockResolvedValueOnce({ head: null })
     .mockResolvedValue({ head: 'second', spreadsheetId: id });
   api.googleConnect = vi.fn();
+  optOut(p);
   await render(p);
   await click('[data-page="tracker"]');
   await click('.team-button');
@@ -1695,7 +1807,7 @@ it('picks up a team workbook while the tracker is open without connecting a Goog
   );
   expect(api.googleConnect).not.toHaveBeenCalled();
 });
-it('finishes an opted-in cut before switching immediately from a full assembly to its child', async () => {
+it('finishes a pending cut before switching immediately from a full assembly to its child', async () => {
   const plane = preparedProject(),
     s = plane.gitSource!,
     path = 'Wing.SLDASM';
@@ -1713,32 +1825,34 @@ it('finishes an opted-in cut before switching immediately from a full assembly t
   wing.parts[0].instances![0].assemblyPath = 'Rib-1';
   api.githubPrepare = vi.fn(async () => wing);
   api.githubStatus = vi.fn(async () => ({ signedIn: true, login: 'pilot', canPrepare: true }));
-  let shared: Awaited<ReturnType<Bridge['productionRead']>>['assembly'];
+  type Shared = Awaited<ReturnType<Bridge['productionRead']>>['assembly'];
+  let shared: Shared, sharedWing: Shared;
   api.productionRead = vi.fn<Bridge['productionRead']>(async (source) =>
     source.assembly === path
-      ? { head: 'next', children: shared ? [shared] : [] }
+      ? { head: 'next', assembly: sharedWing, children: shared ? [shared] : [] }
       : { head: 'current', assembly: shared }
   );
-  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_s, _h, a) => {
-    shared = structuredClone(a);
+  api.productionWrite = vi.fn<Bridge['productionWrite']>(async (source, _h, a) => {
+    if (source.assembly === path) sharedWing = structuredClone(a);
+    else shared = structuredClone(a);
     return { head: 'next' };
   });
   await render(plane);
-  await click('.team-button');
-  await named('Sync cuts and STEP files');
+
   await click('[data-page="tracker"]');
   await click('.part-data-row');
   await click('[aria-label="Increase cut quantity"]');
   await click('[aria-label="Current assembly"]');
   await named('Wing', document.querySelector('#model-list')!);
   expect(shared?.parts[0].cut).toBe(1);
+  expect(sharedWing?.parts[0]).toMatchObject({ cut: 1, subassemblyCut: 1 });
   await named('Save', host.querySelector('.ghbar')!);
   const saved = vi.mocked(api.saveProject).mock.lastCall![0];
   expect(saved.gitSource?.assembly).toBe(path);
   expect(saved.parts[0]).toMatchObject({ cut: 1, subassemblyCut: 1 });
 });
 
-it('backfills the tracking README on an opted-in sync even without a cut change', async () => {
+it('backfills the tracking README on automatic sync even without a cut change', async () => {
   const p = preparedProject();
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
   let remote: Awaited<ReturnType<Bridge['productionRead']>> = { head: null };
@@ -1748,8 +1862,7 @@ it('backfills the tracking README on an opted-in sync even without a cut change'
     return { head: 'published' };
   });
   await render(p);
-  await click('.team-button');
-  await named('Sync cuts and STEP files');
+
   expect(api.productionWrite).toHaveBeenCalledTimes(1);
   const unchanged = structuredClone(remote.assembly);
   remote = { ...remote, head: 'legacy', needsReadme: true };
@@ -1762,7 +1875,7 @@ it('backfills the tracking README on an opted-in sync even without a cut change'
   expect(api.productionWrite).toHaveBeenCalledTimes(2);
 });
 
-it('publishes only after opting in and merges a concurrent cut while retrying a write', async () => {
+it('respects an explicit opt-out before reconnecting and merges a concurrent cut while retrying a write', async () => {
   const p = preparedProject(),
     part = p.parts[0];
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
@@ -1785,6 +1898,7 @@ it('publishes only after opting in and merges a concurrent cut while retrying a 
     remote = { head: remote.head ? 'third' : 'first', assembly: structuredClone(a) };
     return { head: remote.head! };
   });
+  optOut(p);
   await render(p);
   expect(api.productionWrite).not.toHaveBeenCalled();
   const button = host.querySelector('.ghbar .team-button')!;
@@ -1941,6 +2055,7 @@ it('retries placement mismatches with shared STEP and retains the linked Sheet o
     .mockResolvedValue({ head: 'team', stepShared: true, assembly: snapshot(shared) });
   api.productionWrite = vi.fn().mockResolvedValue({ head: 'joined' });
   api.googleReport = vi.fn().mockResolvedValue({ spreadsheetId, url: p.googleSheet.url });
+  optOut(p);
   await render(p);
   await click('.team-button');
   expect(host.querySelector('.sheet-name')?.textContent).toContain(p.googleSheet.title);

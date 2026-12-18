@@ -36,8 +36,9 @@ When you finish cutting pieces for a part, log it in the **Cut tracker**. Whoeve
 3. **Export PDFs.** Export a single part with **Export PDF**, or click **PDF export → Export all reviewed parts** to batch export everything across all tabs (even if filtered or partially cut).
 4. **Nest and cut.** Bring the PDFs into your nesting software at 100% scale. Double-check a known dimension, verify grain orientation, and apply kerf compensation as usual.
 5. **Log progress.** Open **Cut tracker**, select the part, and update **Pieces cut**. Leave a note if the next person needs to know something.
-6. **Save or share.** Click **Save** for a local project file, or **Team sync** to push counts to GitHub. Team sync shares a prepared STEP export by default and replaces it when the model or a dependency changes. Turn off **Share STEP files automatically** to sync cuts only. Git history retains earlier exports.
-6. **Save or share.** Click **Save** for a local project file, or **Team sync** to push counts to GitHub. By default, CutPilot checks GitHub for team changes every 15 seconds and sends a batch 30 seconds after the first pending edit. Adjust both intervals in **Settings** under **Team sync**. Choose **Sync cuts and STEP files** to start. If a team tracker exists, CutPilot starts with its cut counts. On Windows, CutPilot uses SolidWorks to prepare missing STEP files and uploads them when the model or a dependency changes. Other computers pick up the shared export on the next CAD check. Clear **Include STEP files** to sync cuts only. PDF exports stay local. Git history retains earlier exports.
+6. **Save and sync.** Click **Save** for a local project file. When you’re signed in to GitHub, CutPilot automatically syncs each prepared assembly on its branch. Choose **Team sync → Stop sync** to turn this off for that assembly on this computer. CutPilot checks for team changes every 15 seconds and sends edits 30 seconds after your first change. Adjust both intervals in **Settings → Team sync**.
+
+On Windows, CutPilot uses SolidWorks to prepare missing STEP files for the open assembly. CutPilot reuses the shared export while the assembly and its referenced files are unchanged. For example, editing Wing leaves H-tail’s STEP valid unless H-tail also uses one of the edited files. Clear **Include STEP files** to sync cuts only. PDF exports stay local. Git history retains earlier exports.
 
 <p align="center"> <img src="docs/images/part-details.png" alt="Part inspector with a tapered profile, grain arrow, stock thickness, and required quantity" width="800"> <br> <em>Checking a profile against the assembly. The blue arrow marks grain direction.</em> </p>
 
@@ -54,7 +55,7 @@ In **Part review** and **Cut tracker**, use **↑** and **↓** or **Previous** 
 
 **Merge groups** lets you combine material groups from the same part and revision. Choose the stock to keep, then select whole groups on the model or in the list. The model previews the merged result while the list shows the original materials. The merged group keeps the chosen stock’s spare count. Only cuts with matching material, thickness and grain count toward the result. All previous groups remain in History.
 
-**Export side view** is the default for tapered parts. **Sync cuts and STEP files** uses the team's saved outline for each tapered part. CutPilot gets the geometry from the matching CAD model. Changing **Settings → Tapered parts** in a shared assembly updates that assembly and leaves your default for other projects unchanged.
+**Export side view** is the default for tapered parts. **Team sync** uses the team's saved outline for each tapered part. CutPilot gets the geometry from the matching CAD model. Changing **Settings → Tapered parts** in a shared assembly updates that assembly and leaves your default for other projects unchanged.
 
 ### Tracking progress in Google Sheets
 
@@ -62,7 +63,7 @@ After you sign in to GitHub, CutPilot checks your RU Airborne membership and loa
 
 In **Team sync → Google Sheets**, link or create a spreadsheet. For GitHub projects, CutPilot saves the spreadsheet ID in `cutpilot-data/production.json`. Use **Share link** for a spreadsheet previously linked only on this computer. Google sign-in and file permissions stay separate from repository access.
 
-When teammates open the repository, CutPilot loads the shared link and connects to matching rows after Google sign-in. Each branch has one visible tab and a hidden cut log. Use **Add assembly to sheet** for a new assembly. Assemblies keep separate counts and comments even when they use the same CAD file. With GitHub cut tracking enabled, the same spreadsheet serves as a report.
+When teammates open the repository, CutPilot loads the shared link and connects to matching rows after Google sign-in. Each branch has one visible tab and a hidden cut log. For a new assembly, use **Publish report** when syncing to GitHub or **Add assembly to sheet** when tracking directly in Sheets. Assemblies keep separate counts and comments even when they use the same CAD file. With GitHub cut tracking enabled, the same spreadsheet serves as a report.
 
 To switch spreadsheets, sync pending edits first. Choose **Unlink** and confirm **Unlink for everyone**, then link the new spreadsheet. Teammates pick up the change on the next GitHub check. The old spreadsheet stays in Google Drive. To export a local copy, choose **File → Export tracker as XLSX**.
 
@@ -86,8 +87,8 @@ When you open a local full assembly, CutPilot checks saved subassemblies on the 
 
 * **Can't export a part:** Make sure it isn't excluded, has a valid profile and stock selected, and is marked ready. If GitHub has a newer CAD revision, finish preparing that first.
 * **Part was automatically excluded:** CutPilot looks for flat parts with through-cuts. Complex 3D geometry or large steps probably need a different process.
-* **Counts don't match between two computers:** Check that you're both on the same repo, branch, file, and configuration, that both loaded the team version, and that any source subassemblies have been synced.
-* **A teammate cannot open the model without SolidWorks.** Check the repository, branch and assembly path on both computers. On the SolidWorks computer, open the latest assembly and resolve any rebuild warnings. In **Team sync**, use **Share STEP files only** before joining a tracker to keep local cuts and Google Sheets unchanged. Each assembly needs its own export, including the full assembly. On the other computer, reopen the model from GitHub or choose **Check for shared STEP**.
+* **Counts don't match between two computers:** Check that you're both on the same repo, branch, file, and configuration, that both show **In sync** under **Team sync → GitHub**, and that any source subassemblies have been synced.
+* **A teammate cannot open the model without SolidWorks.** Check the repository, branch and assembly path on both computers. On the SolidWorks computer, open the latest assembly and resolve any rebuild warnings. In **Team sync**, check **Include STEP files** and wait for the STEP files to become available. Each assembly needs its own export, including the full assembly. On the other computer, reopen the model from GitHub or choose **Check for shared STEP**.
 * **SolidWorks keeps reopening:** A modified dependency can invalidate the cached export. Close any local copies of those CAD files, re-prepare the model, and share the new STEP files if your team uses them.
 
 ## Building from source

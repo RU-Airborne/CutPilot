@@ -625,7 +625,6 @@ export default function App() {
     <Tracker
       key={sourceIdentity(project) || JSON.stringify([project.source, project.importedAt])}
       project={project}
-      onChange={setProject}
       selected={selected}
       onSelect={choosePart}
       navigationHost={hasProject ? navigationHost : null}
@@ -636,8 +635,6 @@ export default function App() {
       }}
       onCut={recordCut}
       onComment={saveComment}
-      run={action}
-      onNotice={setNotice}
     />
   );
   return (

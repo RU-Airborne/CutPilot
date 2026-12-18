@@ -22,7 +22,8 @@ import { validateProject } from '../model';
 import { saveWorkspace } from '../storage';
 import type { Project } from '../types';
 
-type Mode = 'check' | 'step' | 'share' | 'join' | 'sync';
+const cutConflict = 'Local cut counts differ. Save a copy before using the team’s counts.';
+type Mode = 'start' | 'check' | 'step' | 'share' | 'join' | 'sync';
 type Props = {
   beforeSwitch: React.Ref<() => Promise<Project | undefined>>;
   prepareStep?: () => Promise<void>;
@@ -59,7 +60,7 @@ export default function TeamTracking({
         source.configuration || '',
       ])
     : '';
-  const [enabled, enable] = useState(() => !!base && localStorage.getItem(pref) === 'on');
+  const [enabled, enable] = useState(() => !!source && localStorage.getItem(pref) !== 'off');
   const [remote, storeRemote] = useState<Remote & { checkedCommit?: string }>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -153,6 +154,17 @@ export default function TeamTracking({
     if (updated !== project) setProject((p) => (p === project ? updated : p));
   }, [project, localChildren, remote, paused, blocked, base, setProject]);
   const dirty = enabled && !!base && !blocked && !equal(snapshot(project), base);
+  async function findSheet(id: string) {
+    if (!source || !googleSignedIn || blocked || base || project.googleSheet?.spreadsheetId === id) return;
+    const result = await window.cutpilot!.googleFind(id, source);
+    if (
+      result?.link.spreadsheetId === id &&
+      project.parts.some(
+        (part) => part.included && result.link.keys.includes(sheetPartKey(part.id, part.revision))
+      )
+    )
+      return result;
+  }
   async function followSheet(result: Remote) {
     const id = result.spreadsheetId;
     if (!source) return;
@@ -174,17 +186,10 @@ export default function TeamTracking({
     // Drop stale tab IDs even if the new file needs Google sign-in or a new section.
     setProject((p) => (sameLink(p) ? withRepositorySheet(p, id) : p));
     setSheetIssue('');
-    if (!id || blocked || base || !googleSignedIn || project.googleSheet?.spreadsheetId === id) return;
+    if (!id) return;
     try {
-      const snapshot = await window.cutpilot!.googleFind(id, source);
-      if (
-        !snapshot ||
-        snapshot.link.spreadsheetId !== id ||
-        !project.parts.some(
-          (part) => part.included && snapshot.link.keys.includes(sheetPartKey(part.id, part.revision))
-        )
-      )
-        return;
+      const snapshot = await findSheet(id);
+      if (!snapshot) return;
       setProject((p) =>
         sourceIdentity(p) === sourceIdentity(project) &&
         p.teamSheetId === id &&
@@ -200,6 +205,7 @@ export default function TeamTracking({
     }
   }
   async function perform(mode: Mode, publish = false): Promise<Project | undefined> {
+    const automaticStart = mode === 'start';
     const api = window.cutpilot;
     if (!source || !signedIn || !api?.productionRead || paused) return;
     setBusy(true);
@@ -229,6 +235,36 @@ export default function TeamTracking({
           return;
         }
         const other = result.assembly;
+        if (automaticStart) {
+          if (
+            localStorage.getItem(pref) === 'off' ||
+            sourceIdentity(latest.current) !== sourceIdentity(project)
+          )
+            return;
+          // A personal link must never be published by opening a repository.
+          if (project.googleSheet && !result.spreadsheetId && !result.spreadsheetUnlinked)
+            throw new Error('Share or unlink the local spreadsheet before syncing this assembly.');
+          if (project.googleSheet && project.googleSheet.spreadsheetId !== result.spreadsheetId) {
+            await followSheet(result);
+            return;
+          }
+          if (!project.googleSheet && result.spreadsheetId !== project.teamSheetId)
+            setProject((p) => (p === project ? withRepositorySheet(p, result.spreadsheetId) : p));
+          // No common baseline exists yet. Never replace unsynced cuts just because
+          // this device discovered an existing team tracker.
+          if (
+            other &&
+            local!.parts.some(
+              (row) =>
+                row.cut > (row.subassemblyCut ?? 0) &&
+                !other.parts.some(
+                  (team) => team.id === row.id && team.revision === row.revision && team.cut === row.cut
+                )
+            )
+          )
+            throw new Error(cutConflict);
+          mode = other ? 'join' : 'share';
+        }
         if (
           publish &&
           (result.spreadsheetId !== project.teamSheetId ||
@@ -250,6 +286,29 @@ export default function TeamTracking({
           throw new Error('The shared model is no longer available. Save a copy before starting again.');
         let next: Assembly = local!,
           updated = project;
+        if (mode === 'share' && !other) {
+          // A tracker can predate the first GitHub sync for this assembly.
+          // Bring its existing totals across before creating the team record.
+          const sheet = automaticStart && sharedId ? await findSheet(sharedId) : undefined;
+          if (sheet) {
+            updated = applySheetSnapshot(withRepositorySheet(project, sharedId), sheet, true);
+            if (
+              project.parts.some(
+                (part, i) => part.cut > (part.subassemblyCut ?? 0) && part.cut !== updated.parts[i].cut
+              )
+            )
+              throw new Error(
+                'Local cut counts differ from Google Sheets. Review the spreadsheet before syncing.'
+              );
+            if (updated.pendingPartUpdates?.length) {
+              setProject((p) => (p.parts === project.parts && p.teamSheetId === sharedId ? updated : p));
+              return;
+            }
+          } else if (!project.googleSheet && result.children?.length) {
+            updated = withSubassemblyCuts(project, [...(localChildren ?? []), ...result.children]);
+          }
+          if (updated !== project) next = snapshot(updated);
+        }
         if (mode === 'join') {
           const models = new Map<string, Project>();
           for (const row of other!.parts) {
@@ -300,8 +359,13 @@ export default function TeamTracking({
           }
           const changed = !other || !equal({ ...next, updatedAt: other.updatedAt }, other);
           next = changed ? { ...next, updatedAt: new Date().toISOString() } : other!;
-          updated = receive(project, next);
+          updated = receive(updated, next);
           if (changed || sendStep || result.needsReadme || (!result.spreadsheetId && sharedId)) {
+            if (
+              automaticStart &&
+              (needsPreparation(latest.current) || !equal(snapshot(latest.current), local))
+            )
+              throw new Error('The local project changed during sync. Check your edits and try again.');
             const write = await api.productionWrite(source, result.head, next, sharedId, sendStep);
             if (write.conflict) continue;
           }
@@ -345,7 +409,7 @@ export default function TeamTracking({
             return withSheet({ ...updated, gitSource: current.gitSource });
           });
         }
-        if (mode !== 'sync') {
+        if (!enabled && publish) {
           localStorage.setItem(pref, 'on');
           enable(true);
         }
@@ -368,8 +432,7 @@ export default function TeamTracking({
       });
     return running.current;
   };
-  // A fast switch can beat the scheduled team write. Finish the opted-in
-  // tracker's pending edits before the next assembly reads its branch.
+  // Flush pending edits before the next assembly reads the same branch.
   useImperativeHandle(beforeSwitch, () => async () => {
     if (!dirty || !signedIn || error || paused) return;
     const sync = operate.current;
@@ -382,7 +445,9 @@ export default function TeamTracking({
   useEffect(() => {
     if (!source || !signedIn || paused) return;
     const run = () => {
-      if (!waitingForEdit.current) void operate.current(enabled && base && !blocked ? 'sync' : 'check');
+      if (waitingForEdit.current) return;
+      if (!enabled || blocked || pending) void operate.current('check');
+      else void operate.current(base ? 'sync' : 'start');
     };
     run();
     const timer = setInterval(run, Number(poll.value));
@@ -391,7 +456,7 @@ export default function TeamTracking({
       clearInterval(timer);
       window.removeEventListener('online', run);
     };
-  }, [enabled, signedIn, googleSignedIn, paused, blocked, !!base, poll.value, revision, stepCheck]);
+  }, [enabled, signedIn, googleSignedIn, paused, blocked, pending, !!base, poll.value, revision, stepCheck]);
   // Start the timer on the first pending edit. Continued cutting should
   // not postpone a batch indefinitely. operate.current uses the latest edits.
   useEffect(() => {
@@ -456,6 +521,16 @@ export default function TeamTracking({
   }, [watching, project.teamSheetId, project.reportSeed?.id, revision, setProject]);
   const joining = !active && !!remote?.assembly;
   const issue = error || reportIssue || sheetIssue || (project.googleSheet && sheets.syncError);
+  function githubStatus() {
+    if (!signedIn) return 'Signed out';
+    if (!enabled) return 'Off';
+    if (error) return 'Sync issue';
+    if (blocked) return 'Waiting for CAD';
+    if (pending || dirty) return 'Pending';
+    if (!active) return 'Connecting…';
+    return shareStep && missingStep ? 'STEP pending' : 'In sync';
+  }
+  const status = githubStatus();
   const label = issue
     ? 'Team sync'
     : active && (!signedIn || blocked || dirty)
@@ -467,7 +542,7 @@ export default function TeamTracking({
       : 'Team sync';
   function open() {
     setShow(true);
-    if (source) void operate.current('check');
+    if (source && (!enabled || active || !remote)) void operate.current('check');
   }
   function submit() {
     if (!active && !remote) {
@@ -477,7 +552,7 @@ export default function TeamTracking({
     void operate.current(active ? 'sync' : joining ? 'join' : 'share', true);
   }
   function leave() {
-    localStorage.removeItem(pref);
+    localStorage.setItem(pref, 'off');
     enable(false);
     setProject((p) => ({ ...p, teamBase: undefined }));
     setError('');
@@ -532,35 +607,9 @@ export default function TeamTracking({
               <div className="sync-heading">
                 <Github size={18} />
                 <h3 id="team-github">GitHub</h3>
-                <span
-                  className={
-                    'sync-badge' +
-                    (active && signedIn && !blocked && !dirty && !(shareStep && missingStep)
-                      ? ' connected'
-                      : '')
-                  }
-                >
-                  {!signedIn
-                    ? 'Signed out'
-                    : !active
-                      ? 'Not syncing'
-                      : blocked
-                        ? 'Waiting for CAD'
-                        : dirty
-                          ? 'Pending'
-                          : shareStep && missingStep
-                            ? 'STEP pending'
-                            : 'In sync'}
-                </span>
+                <span className={'sync-badge' + (status === 'In sync' ? ' connected' : '')}>{status}</span>
               </div>
-              {active ? (
-                <p>Last shared update {new Date(base.updatedAt).toLocaleString()}</p>
-              ) : (
-                <p>
-                  {joining && 'Sync starts with the team’s cut counts. '}
-                  Everyone with repository access can see part names, materials, comments and who cut what.
-                </p>
-              )}
+              {active && <p>Last shared update {new Date(base.updatedAt).toLocaleString()}</p>}
               <div className="team-option">
                 <label className="checkbox">
                   <input
@@ -642,9 +691,9 @@ export default function TeamTracking({
                 </p>
               )}
               <div className="sync-actions">
-                {active && (
+                {enabled && (
                   <button disabled={busy} onClick={leave}>
-                    Stop syncing here
+                    Stop sync
                   </button>
                 )}
                 {!signedIn ? (
@@ -659,7 +708,6 @@ export default function TeamTracking({
                 ) : (
                   <button
                     className="primary"
-                    title={joining ? 'Start with the team’s cut counts for this assembly' : undefined}
                     disabled={busy || paused || blocked || pending}
                     onClick={submit}
                   >
@@ -669,9 +717,11 @@ export default function TeamTracking({
                         ? 'Sync now'
                         : !remote
                           ? 'Check GitHub'
-                          : shareStep
-                            ? 'Sync cuts and STEP files'
-                            : 'Sync cuts only'}
+                          : joining && error === cutConflict
+                            ? 'Use team counts'
+                            : shareStep
+                              ? 'Sync cuts and STEP files'
+                              : 'Sync cuts only'}
                   </button>
                 )}
               </div>

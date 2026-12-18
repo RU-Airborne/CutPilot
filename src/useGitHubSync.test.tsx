@@ -310,7 +310,7 @@ it.each(['Mac', 'cuts only', 'disconnected', 'rebuild warnings', 'already shared
   async (reason) => {
     const { initial, pref, prepare, write, replaceRemote } = connectedFixture();
     if (reason === 'cuts only') localStorage.setItem(pref + '.step', 'off');
-    if (reason === 'disconnected') localStorage.removeItem(pref);
+    if (reason === 'disconnected') localStorage.setItem(pref, 'off');
     if (reason === 'rebuild warnings') initial.sourceWarnings = ['Rebuild incomplete'];
     if (reason === 'already shared') replaceRemote({ stepShared: true });
     await act(async () => root.render(<Connected initial={initial} windows={reason !== 'Mac'} />));

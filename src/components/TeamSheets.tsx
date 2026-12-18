@@ -66,16 +66,15 @@ export default function TeamSheets({
   const repository = !!source && githubSignedIn;
   const disabled = githubBusy || syncing || !!pending;
   const warning = error || issue || (linked && syncError);
+  const connected = !!(linked || shared) && account.signedIn;
   const status = syncing
     ? 'Syncing…'
     : pending
       ? pending + ' pending'
-      : linked
+      : connected
         ? 'Connected'
-        : shared
-          ? team
-            ? 'Team report'
-            : 'Shared link'
+        : linked || shared
+          ? 'Sign in'
           : 'Not linked';
 
   function action(label: string, work: () => Promise<void>) {
@@ -168,7 +167,7 @@ export default function TeamSheets({
       <div className="sync-heading">
         <FileSpreadsheet size={18} />
         <h3 id="team-sheets">Google Sheets</h3>
-        <span className={'sync-badge' + (linked || shared ? ' connected' : '')}>{status}</span>
+        <span className={'sync-badge' + (connected ? ' connected' : '')}>{status}</span>
       </div>
       <fieldset disabled={!!busy}>
         <GoogleSetup

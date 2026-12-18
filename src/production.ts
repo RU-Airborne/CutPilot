@@ -165,7 +165,7 @@ const conflict = (name: string) =>
   new Error(
     'Both copies changed ' +
       name +
-      '. Save a local copy, stop syncing here, then rejoin to load the team version.'
+      '. Save a local copy, choose Stop sync, then reconnect to use the team’s version.'
   );
 // Rebase local edits on a new head, retaining independent field changes.
 // Cut operations have stable IDs, including when the server reply was lost.

@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
-import { useTrackerPreview } from './TrackerPreview';
 import InspectorSlot from './InspectorSlot';
-import { previewTracker, trackerSourceWarnings } from '../tracker';
 import type { Part, Project } from '../types';
 import { ready } from '../model';
 import { assemblyPending } from '../github';
@@ -18,7 +15,6 @@ import TrackerEntry from './TrackerEntry';
 
 interface Props {
   project: Project;
-  onChange: (project: Project) => void;
   selected: string;
   navigationHost?: HTMLElement | null;
   navigationEnabled?: boolean;
@@ -26,17 +22,10 @@ interface Props {
   onReview: (id: string) => void;
   onCut: (part: Part, count: number) => void;
   onComment: (part: Part, notes: string) => void;
-  run: (label: string, work: () => Promise<void>) => Promise<void>;
-  onNotice: (message: string) => void;
-}
-function api() {
-  if (!window.cutpilot) throw new Error('Open the CutPilot desktop app to use this action.');
-  return window.cutpilot;
 }
 
 export default function Tracker({
   project,
-  onChange,
   selected,
   onSelect,
   navigationHost,
@@ -44,12 +33,9 @@ export default function Tracker({
   onReview,
   onCut,
   onComment,
-  run,
-  onNotice,
 }: Props) {
   const { units } = useUnits();
   const panel = useRef<HTMLElement>(null);
-  const { setPreview, previewDialog } = useTrackerPreview(project, onChange, onNotice);
   const [query, setQuery] = useState('');
   const [queue, setQueue] = useState<'uncut' | 'cut'>('uncut');
   const included = project.parts.filter((p) => p.included),
@@ -85,22 +71,6 @@ export default function Tracker({
       if (target instanceof HTMLInputElement) target.select();
     });
   }
-  async function importFile() {
-    await run('Reading tracker…', async () => {
-      const result = await api().importTracker();
-      if (!result) return;
-      const sourceWarnings = [...trackerSourceWarnings(project.gitSource, result.source), ...result.warnings];
-      const proposed = previewTracker(project, result.rows);
-      setPreview({
-        ...proposed,
-        base: project,
-        sourceRows: result.rows,
-        sourceWarnings,
-        useStatus: false,
-        warnings: [...sourceWarnings, ...proposed.warnings],
-      });
-    });
-  }
   return (
     <section className="tracker-page cut-tracker" ref={panel}>
       <div className="tracker-browser">
@@ -128,12 +98,6 @@ export default function Tracker({
             </div>
           </div>
           <QueueSearch value={query} onChange={setQuery} />
-          {!project.googleSheet && (
-            <button className="tracker-import" onClick={importFile}>
-              <Download size={15} />
-              Import CSV / XLSX
-            </button>
-          )}
         </div>
         <div className="tracker-content">
           <div className="tracker-queue tracker-table-wrap">
@@ -249,7 +213,6 @@ export default function Tracker({
           />
         )}
       </InspectorSlot>
-      {previewDialog}
     </section>
   );
 }
