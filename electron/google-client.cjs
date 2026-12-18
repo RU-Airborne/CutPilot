@@ -17,11 +17,28 @@ function desktopClient(json) {
   return { client_id: client.client_id, client_secret: client.client_secret || '' };
 }
 
+async function isAirborneMember(account, cancel, request = fetch) {
+  const token = await account.token();
+  const response = await request('https://api.github.com/user/memberships/orgs/RU-Airborne', {
+    headers: {
+      Authorization: 'Bearer ' + token,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'CutPilot',
+    },
+    redirect: 'error',
+    signal: AbortSignal.any([cancel, AbortSignal.timeout(8000)]),
+  });
+  if (!response.ok) return false;
+  const membership = await response.json();
+  return membership.state === 'active' && membership.organization?.login?.toLowerCase() === 'ru-airborne';
+}
+
 async function teamClient(account, cancel, request = fetch) {
   const token = await account.token();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(15000)]);
   const headers = { Authorization: 'Bearer ' + token, 'User-Agent': 'CutPilot' };
-  const denied = 'Check that your GitHub account can read RU-Airborne/CutPilot-Config, or choose a desktop client JSON in Settings.';
+  const denied =
+    'Check that your GitHub account can read RU-Airborne/CutPilot-Config, or choose a desktop client JSON in Settings.';
   try {
     const meta = await request(repo, { headers, redirect: 'error', signal });
     if (!meta.ok) throw new Error();
@@ -35,9 +52,13 @@ async function teamClient(account, cancel, request = fetch) {
     if (response.status === 302) {
       const url = new URL(response.headers.get('location'));
       if (
-        url.protocol !== 'https:' || url.port || url.username || url.password ||
+        url.protocol !== 'https:' ||
+        url.port ||
+        url.username ||
+        url.password ||
         !['release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(url.hostname)
-      ) throw new Error();
+      )
+        throw new Error();
       // A signed asset URL needs no GitHub authorization header.
       response = await request(url.href, { redirect: 'error', signal });
     }
@@ -60,4 +81,4 @@ async function teamClient(account, cancel, request = fetch) {
   }
 }
 
-module.exports = { desktopClient, teamClient };
+module.exports = { desktopClient, isAirborneMember, teamClient };

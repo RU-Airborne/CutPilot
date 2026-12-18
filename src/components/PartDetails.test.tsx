@@ -188,7 +188,11 @@ it('offers merge for a one-occurrence material group and submits only the select
       id: 'original',
       material: 'Balsa',
       quantity: 2,
-      instances: [0, 1].map((i) => ({ id: String(i), assemblyPath: `Plane/Rib-${i}`, mesh: part().mesh })),
+      instances: [0, 1].map((i) => ({
+        id: String(i),
+        assemblyPath: `Plane/Rib-${i}`,
+        mesh: { vertices: [], indices: [] },
+      })),
     },
   ];
   const split = splitMaterial(p, 'original', ['1'], 'Plywood', 'ply'),
@@ -217,4 +221,27 @@ it('offers merge for a one-occurrence material group and submits only the select
   expect(submit().disabled).toBe(false);
   act(() => submit().click());
   expect(onMerge).toHaveBeenCalledExactlyOnceWith(['ply', 'original'], 'ply');
+});
+
+it('places Split by material directly below the stock selectors', () => {
+  const rib = {
+    ...part(),
+    quantity: 2,
+    instances: [0, 1].map((i) => ({ id: String(i), assemblyPath: 'Wing/Rib', mesh: part().mesh })),
+  };
+  act(() =>
+    root.render(
+      <PartDetails
+        part={rib}
+        onTrack={() => {}}
+        onPatch={() => {}}
+        onSplit={() => {}}
+        onExport={() => {}}
+        busy={false}
+      />
+    )
+  );
+  expect(host.querySelector('.stock-fields + .material-group-actions button')?.textContent).toBe(
+    'Split by material…'
+  );
 });

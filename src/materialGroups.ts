@@ -37,6 +37,19 @@ export function compatibleCutStock(a: Part, b: Part): boolean {
   );
 }
 
+/** Shared by the preview and commit so stock and grain checks always agree. */
+export function mergeTotals(groups: Part[], keep: Part) {
+  const compatible = groups.filter((p) => compatibleCutStock(keep, p));
+  const cut = compatible.reduce((sum, p) => sum + p.cut, 0);
+  return {
+    quantity: groups.reduce((sum, p) => sum + p.quantity, 0),
+    spare: keep.spare ?? 0,
+    compatible,
+    cut,
+    archived: groups.reduce((sum, p) => sum + p.cut, 0) - cut,
+  };
+}
+
 export function mergeMaterialGroups(
   project: Project,
   ids: string[],
@@ -65,10 +78,8 @@ export function mergeMaterialGroups(
     new Set(instances.map((i) => i.id)).size !== instances.length
   )
     throw new Error('These material groups have missing or overlapping assembly occurrences.');
-  const quantity = groups.reduce((n, p) => n + p.quantity, 0),
-    compatible = groups.filter((p) => compatibleCutStock(keep, p));
-  const cut = compatible.reduce((n, p) => n + p.cut, 0);
-  if (quantity + (keep.spare ?? 0) > 100000 || cut > 100000)
+  const { quantity, spare, compatible, cut } = mergeTotals(groups, keep);
+  if (quantity + spare > 100000 || cut > 100000)
     throw new Error('The merged group exceeds the quantity limit of 100,000.');
   const history: CutHistory[] = groups.map((p) => ({
     id: `merge:${newId}:${p.id}`,

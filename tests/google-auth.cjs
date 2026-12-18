@@ -102,7 +102,7 @@ test('missing secure storage prevents credential persistence', async () => {
   });
 });
 
-const { teamClient, desktopClient } = require('../electron/google-client.cjs');
+const { teamClient, desktopClient, isAirborneMember } = require('../electron/google-client.cjs');
 test('team lookup checks private repository identity and never forwards GitHub credentials to assets', async () => {
   const account = { token: async () => 'test-token' };
   const { signal } = new AbortController();
@@ -175,5 +175,73 @@ test('cancelled team setup leaves no credentials and imported clients bypass the
     await assert.rejects(account.signIn(), /cancelled/);
     assert.equal(lookups, 1);
     assert.equal((await account.signOut()).configured, true);
+  });
+});
+
+test('only an active RU Airborne membership qualifies for automatic setup', async () => {
+  const account = { token: async () => 'test-token' };
+  const { signal } = new AbortController();
+  for (const [state, login, expected] of [
+    ['active', 'RU-Airborne', true],
+    ['pending', 'RU-Airborne', false],
+    ['active', 'Another-Org', false],
+  ]) {
+    const member = await isAirborneMember(account, signal, async (url, options) => {
+      assert.equal(url, 'https://api.github.com/user/memberships/orgs/RU-Airborne');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers.Authorization, 'Bearer test-token');
+      return Response.json({ state, organization: { login } });
+    });
+    assert.equal(member, expected);
+  }
+  for (const status of [403, 404]) {
+    const result = await isAirborneMember(account, signal, async () => new Response(null, { status }));
+    assert.equal(result, false);
+  }
+});
+
+test('preloading team settings never starts Google sign-in and reuses the verified client', async () => {
+  await withAccount(async (account, dir) => {
+    let loads = 0, opens = 0;
+    account.isTeamMember = async () => true;
+    account.resolveClient = async () => {
+      loads++;
+      return client.installed;
+    };
+    account.openExternal = async () => {
+      opens++;
+      account.cancel();
+    };
+    assert.equal(await account.prepareTeamSetup(), true);
+    assert.equal(await account.prepareTeamSetup(), true);
+    assert.equal((await account.status()).signedIn, false);
+    assert.deepEqual(await fs.readdir(dir), []);
+    assert.equal(opens, 0);
+    await assert.rejects(account.signIn(), /cancelled/);
+    assert.equal(opens, 1);
+    assert.equal(loads, 1);
+    account.clearTeamSetup();
+    account.isTeamMember = async () => false;
+    assert.equal(await account.prepareTeamSetup(), false);
+    assert.equal(loads, 1);
+  });
+});
+
+test('failed, stale or manually configured team setup cannot show a successful preload', async () => {
+  await withAccount(async (account) => {
+    account.isTeamMember = async () => true;
+    account.resolveClient = async () => { throw new Error('private configuration unavailable'); };
+    assert.equal(await account.prepareTeamSetup(), false);
+    account.resolveClient = async (signal) => {
+      account.clearTeamSetup();
+      assert.equal(signal.aborted, true);
+      return client.installed;
+    };
+    assert.equal(await account.prepareTeamSetup(), false);
+    account.resolveClient = async () => client.installed;
+    assert.equal(await account.prepareTeamSetup(), true);
+    await account.configure(client);
+    assert.equal(await account.prepareTeamSetup(), false);
+    assert.equal((await account.status()).configured, true);
   });
 });

@@ -1,3 +1,4 @@
+import { withMaterials } from './materials';
 import { equal, merge, receive, snapshot, type Assembly } from './production';
 import { previewTracker } from './tracker';
 import { setCutCount } from './sheets';
@@ -10,6 +11,7 @@ type Entry = {
   revision: string;
   name: string;
   material: string;
+  grain?: TrackerRow['grain'];
   stockThickness?: number;
   quantity: number;
   spare: number;
@@ -18,7 +20,13 @@ type Entry = {
 };
 export type ReportState = { id: string; rows: Entry[] };
 
-const identity = (r: Report) => JSON.stringify([r.spreadsheetId, r.url.split('#gid=')[1], r.publication]);
+const identity = (r: Report) =>
+  JSON.stringify([
+    r.spreadsheetId,
+    r.url.split('#gid=')[1],
+    ...(r.assemblyKey ? [r.assemblyKey] : []),
+    r.publication,
+  ]);
 const key = (row: Entry) => JSON.stringify([row.partId, row.revision]);
 
 // Keep the published values until the first automatic read, even if the
@@ -34,6 +42,7 @@ export function reportSeed(project: Project, result: Report): ReportState {
         name: p.name,
         quantity: p.quantity,
         material: p.material,
+        ...(result.assemblyKey ? { grain: p.grain } : {}),
         stockThickness: stockThickness(p) ?? undefined,
         spare: p.spare ?? 0,
         cut: p.cut,
@@ -63,6 +72,7 @@ function observation(project: Project, report: Report): ReportState {
     name: r.name,
     quantity: r.quantity!,
     material: r.material ?? '',
+    ...(r.grain ? { grain: r.grain } : {}),
     stockThickness: r.stockThickness,
     spare: r.spare!,
     cut: r.cut!,
@@ -100,7 +110,17 @@ function editedRows(team: Project, state: ReportState, checkConflicts: boolean) 
       notes: part.notes ?? '',
       spare: part.spare ?? 0,
     };
-    for (const field of ['material', 'stockThickness', 'notes', 'quantity', 'spare', 'cut'] as const) {
+    for (const field of [
+      'material',
+      'grain',
+      'stockThickness',
+      'notes',
+      'quantity',
+      'spare',
+      'cut',
+    ] as const) {
+      // Older reports did not track grain. Start observing without overwriting newer CAD choices.
+      if (field === 'grain' && last.grain === undefined) continue;
       if (row[field] === last[field] || row[field] === values[field]) continue;
       if (row[field] === undefined || (field === 'material' && !row.material.trim()))
         throw new Error(part.name + ': material and thickness cannot be cleared in Google Sheets.');
@@ -153,10 +173,10 @@ async function readReport(api: Bridge, project: Project) {
   const { repository, branch, assembly, configuration } = project.gitSource!;
   const report = await api.googleReport(
     project.teamSheetId!,
-    {
+    withMaterials({
       gitSource: { repository, branch, assembly, configuration },
-      teamBase: true,
-    },
+      teamBase: true as const,
+    }),
     'watch'
   );
   if (report.spreadsheetId !== project.teamSheetId) throw new Error('The team spreadsheet changed.');
@@ -177,7 +197,7 @@ export async function syncReport(api: Bridge, project: Project, current: () => b
     const remote = await api.productionRead(source);
     if (!current()) return;
     const other = remote.assembly;
-    if (!other || (remote.spreadsheetId && remote.spreadsheetId !== project.teamSheetId))
+    if (!other || remote.spreadsheetId !== project.teamSheetId)
       throw new Error('Check the team spreadsheet and assembly before importing edits.');
     if (other.commit !== source.preparedCommit)
       throw new Error('Sync the current CAD revision before importing spreadsheet edits.');

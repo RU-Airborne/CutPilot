@@ -8,6 +8,8 @@ import {
   Circle,
   History,
   Download,
+  Merge,
+  Split,
   Plus,
 } from 'lucide-react';
 import { GlassSelect } from './GlassSelect';
@@ -29,6 +31,8 @@ export default function PartDetails({
   onResolve,
   part,
   materials = [],
+  parts,
+  copies = 1,
   siblings = [],
   linked = false,
   defaultSpare = 0,
@@ -48,22 +52,20 @@ export default function PartDetails({
   linked?: boolean;
   onMerge?: (ids: string[], keepId: string) => void;
   materials?: string[];
+  parts?: Part[];
+  copies?: number;
   defaultSpare?: number;
   onHistory?: () => void;
   waitingForCad?: boolean;
   onPatch: (patch: Partial<Part>) => void;
   onTrack: () => void;
-  onSplit?: (ids: string[], material: string) => void;
+  onSplit?: (ids: string[], material: string, original?: string) => void;
   onExport: () => void;
   busy: boolean;
 }) {
   const { units } = useUnits();
-  const [splitting, setSplitting] = useState(false),
-    [merging, setMerging] = useState(false);
-  useEffect(() => {
-    setSplitting(false);
-    setMerging(false);
-  }, [part.id]);
+  const [materialEditor, setMaterialEditor] = useState<'split' | 'merge'>();
+  useEffect(() => setMaterialEditor(undefined), [part.id]);
   const target = targetCount(part),
     maxSpare = 100000 - part.quantity;
   const blocker = !part.included
@@ -157,6 +159,21 @@ export default function PartDetails({
         )}
         <div className="part-fields">
           <StockFields part={part} materials={materials} onPatch={onPatch} />
+          <div className="material-group-actions">
+            {!part.previousCut && onSplit && (part.instances?.length || 0) > 1 && part.quantity > 1 && (
+              <button disabled={busy || part.sourceStale} onClick={() => setMaterialEditor('split')}>
+                <Split size={14} aria-hidden="true" />
+                Split by material…
+              </button>
+            )}
+            {!part.previousCut && onMerge && siblings.length > 0 && (
+              <button disabled={busy || part.sourceStale} onClick={() => setMaterialEditor('merge')}>
+                <Merge size={14} aria-hidden="true" />
+                Merge groups…
+              </button>
+            )}
+            {siblings.length > 0 && <span>{siblings.length + 1} material groups</span>}
+          </div>
           <div className="quantity-fields" key={part.id}>
             <div>
               <span className="quantity-label">Required</span>
@@ -208,19 +225,6 @@ export default function PartDetails({
               />
             </label>
           </div>
-          <div className="material-group-actions">
-            {!part.previousCut && onSplit && (part.instances?.length || 0) > 1 && part.quantity > 1 && (
-              <button disabled={busy || part.sourceStale} onClick={() => setSplitting(true)}>
-                Split by material…
-              </button>
-            )}
-            {!part.previousCut && onMerge && siblings.length > 0 && (
-              <button disabled={busy || part.sourceStale} onClick={() => setMerging(true)}>
-                Merge groups…
-              </button>
-            )}
-            {siblings.length > 0 && <span>{siblings.length + 1} material groups</span>}
-          </div>
         </div>
       </div>
       <div className="inspector-actions readiness-actions">
@@ -249,26 +253,32 @@ export default function PartDetails({
           {ready(part) ? 'Ready to cut' : blocker || 'Mark ready to cut'}
         </button>
       </div>
-      {merging && onMerge && (
+      {materialEditor === 'merge' && onMerge && siblings.length > 0 && (
         <MaterialMerge
+          key={JSON.stringify([part, ...siblings].map((p) => [p.id, p.revision]))}
+          parts={parts}
           part={part}
           siblings={siblings}
           linked={linked}
-          onClose={() => setMerging(false)}
+          onClose={() => setMaterialEditor(undefined)}
           onMerge={(ids, keepId) => {
             onMerge(ids, keepId);
-            setMerging(false);
+            setMaterialEditor(undefined);
           }}
         />
       )}
-      {splitting && onSplit && (
+      {materialEditor === 'split' && onSplit && !part.sourceStale && !part.previousCut && (
         <MaterialSplit
+          key={JSON.stringify([part.id, part.revision, part.material, part.instances?.map((i) => i.id)])}
+          parts={parts}
+          siblings={siblings}
+          copies={copies}
           part={part}
           materials={materials}
-          onClose={() => setSplitting(false)}
-          onSplit={(ids, material) => {
-            onSplit(ids, material);
-            setSplitting(false);
+          onClose={() => setMaterialEditor(undefined)}
+          onSplit={(ids, material, original) => {
+            onSplit(ids, material, original);
+            setMaterialEditor(undefined);
           }}
         />
       )}

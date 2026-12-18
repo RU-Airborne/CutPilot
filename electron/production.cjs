@@ -50,6 +50,7 @@ function checkDocument(data, repo) {
             model.paths.length > 5000 ||
             model.paths.some((p) => typeof p !== 'string' || !p || p.length > 1000)
         ))) ||
+    (data.spreadsheetUnlinked !== undefined && typeof data.spreadsheetUnlinked !== 'boolean') ||
     (data.spreadsheetId !== undefined &&
       (typeof data.spreadsheetId !== 'string' || !/^[\w-]{20,150}$/.test(data.spreadsheetId)))
   )
@@ -144,8 +145,36 @@ class Production {
       assembly: rows[0],
       children,
       spreadsheetId: data.spreadsheetId,
+      spreadsheetUnlinked: !data.spreadsheetId && data.spreadsheetUnlinked,
       ...(await steps.status(this.github.directory, source, data)),
     };
+  }
+  // Only an explicit link action may replace or remove a repository's tracker.
+  // Retry unrelated team writes, but never overwrite a different link seen on retry.
+  async setSheet(source, previous, id) {
+    const repo = selection(source);
+    for (const value of [previous, id]) {
+      if (value !== null && (typeof value !== 'string' || !/^[\w-]{20,150}$/.test(value)))
+        throw new Error('Invalid spreadsheet ID.');
+    }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const state = await this.load(repo);
+      const current = state.data.spreadsheetId ?? null;
+      if (current === id) return;
+      if (current !== previous)
+        throw new Error('A teammate changed the spreadsheet link. Check the latest link and try again.');
+      const next = { ...state.data };
+      if (id) {
+        next.spreadsheetId = id;
+        delete next.spreadsheetUnlinked;
+      } else {
+        delete next.spreadsheetId;
+        next.spreadsheetUnlinked = true;
+      }
+      const result = await this.#commit(source, state, checkDocument(next, repo), { sheetOnly: true });
+      if (!result.conflict) return;
+    }
+    throw new Error('Team data changed while saving the spreadsheet link. Try again.');
   }
   // Publish geometry independently of joining or migrating the cut tracker.
   async shareStep(source, expected) {
@@ -157,7 +186,11 @@ class Production {
     const snapshot = await this.github.snapshot(repo, source.branch);
     if (snapshot.commit !== source.commit)
       throw new Error('Check for CAD updates before sharing STEP files.');
-    const status = await steps.status(this.github.directory, { ...source, files: snapshot.files }, state.data);
+    const status = await steps.status(
+      this.github.directory,
+      { ...source, files: snapshot.files },
+      state.data
+    );
     if (status.stepShared) return { head: state.head };
     if (!status.stepBytes) throw new Error('Prepare STEP files in SolidWorks before sharing.');
     return this.#commit(source, state, { ...state.data }, { stepCommit: snapshot.commit, stepOnly: true });
@@ -177,10 +210,9 @@ class Production {
     // A poll or a retry may follow another user's upload of the same inputs.
     const sendStep =
       includeStep === true && !!(await steps.status(this.github.directory, source, data)).stepBytes;
-    const unchanged =
-      !sendStep &&
-      (data.spreadsheetId || spreadsheetId) === data.spreadsheetId &&
-      isDeepStrictEqual(prior, assembly);
+    // Never restore an explicitly removed link from a cached assembly.
+    const sharedId = data.spreadsheetId || (data.spreadsheetUnlinked ? undefined : spreadsheetId);
+    const unchanged = !sendStep && sharedId === data.spreadsheetId && isDeepStrictEqual(prior, assembly);
     if (unchanged && !needsReadme) return { head };
     const readmeOnly = unchanged && needsReadme;
     const next = readmeOnly
@@ -188,7 +220,7 @@ class Production {
       : checkDocument(
           {
             ...data,
-            spreadsheetId: data.spreadsheetId || spreadsheetId,
+            spreadsheetId: sharedId,
             assemblies: [...data.assemblies.filter((a) => !same(a, assembly)), assembly],
           },
           repo
@@ -198,7 +230,12 @@ class Production {
       readmeOnly,
     });
   }
-  async #commit(source, { head, data, needsReadme, obsolete = [] }, next, { stepCommit, readmeOnly, stepOnly }) {
+  async #commit(
+    source,
+    { head, data, needsReadme, obsolete = [] },
+    next,
+    { stepCommit, readmeOnly, stepOnly, sheetOnly }
+  ) {
     const repo = selection(source),
       base = '/repos/' + repo;
     const send = async (route, body, method = 'POST') =>
@@ -238,11 +275,13 @@ class Production {
       entries.push({ path: 'README.md', mode: '100644', type: 'blob', content });
     }
     const tree = await send('/git/trees', { base_tree: parent?.tree?.sha, tree: entries });
-    const message = readmeOnly
-      ? '[via CutPilot] Add tracking branch README'
-      : stepOnly
-        ? '[via CutPilot] Share STEP files for ' + source.assembly
-        : '[via CutPilot] Update cutting progress for ' + source.assembly;
+    const message = sheetOnly
+      ? '[via CutPilot] ' + (next.spreadsheetId ? 'Link' : 'Unlink') + ' team spreadsheet'
+      : readmeOnly
+        ? '[via CutPilot] Add tracking branch README'
+        : stepOnly
+          ? '[via CutPilot] Share STEP files for ' + source.assembly
+          : '[via CutPilot] Update cutting progress for ' + source.assembly;
     const commit = await send('/git/commits', { message, tree: tree.sha, parents: head ? [head] : [] });
     if (!hash.test(commit.sha)) throw new Error('Invalid tracking commit.');
     try {

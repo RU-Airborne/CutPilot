@@ -121,6 +121,23 @@ test('orphan tracking branch preserves other assemblies and retries a competing 
   assert.deepEqual(await a.write(source, first.head, row), { conflict: true });
   await assert.rejects(a.write(source, head, { ...row, commit: sha(2) }), /CAD/);
   assert.equal(writes.length, count);
+
+  const original = 'a'.repeat(30),
+    replacement = 'b'.repeat(30);
+  race = true;
+  await b.setSheet(second, original, replacement);
+  assert.equal((await a.read(prototype)).spreadsheetId, replacement);
+  await assert.rejects(a.setSheet(source, original, null), /teammate changed/);
+  await assert.rejects(a.setSheet(source, replacement, 'https://not-a-sheet'), /Invalid spreadsheet ID/);
+  await a.setSheet(prototype, replacement, null);
+  assert.equal((await b.read(second)).spreadsheetId, undefined);
+  assert.equal((await b.read(second)).spreadsheetUnlinked, true);
+  await b.write(source, head, { ...row, updatedAt: 'later' }, original);
+  assert.equal((await a.read(source)).spreadsheetId, undefined);
+  await b.setSheet(second, null, replacement);
+  assert.equal((await a.read(source)).spreadsheetId, replacement);
+  assert.deepEqual((await a.read(prototype)).assembly, newer);
+  assert.deepEqual((await a.read(source)).assembly, { ...row, updatedAt: 'later' });
 });
 
 test('backfills a missing README without rewriting production data and preserves existing documentation', async () => {
@@ -357,11 +374,17 @@ test('STEP sharing defaults on, tracks model dependencies and rebuilds placement
   client.load = async () => ({ head: sha(7), data: tracker });
   assert.deepEqual(await client.shareStep(next, sha(6)), { conflict: true });
   await assert.rejects(client.shareStep({ ...next, preparedCommit: sha(8) }, sha(7)), /latest CAD/);
-  await assert.rejects(client.shareStep({ ...next, commit: sha(8), preparedCommit: sha(8) }, sha(7)), /updates/);
+  await assert.rejects(
+    client.shareStep({ ...next, commit: sha(8), preparedCommit: sha(8) }, sha(7)),
+    /updates/
+  );
   assert.equal(uploads, 3);
   await client.shareStep(next, sha(7));
   assert.equal(uploads, 4);
-  assert.deepEqual(tree.map((entry) => entry.path), ['production.json', slotPath]);
+  assert.deepEqual(
+    tree.map((entry) => entry.path),
+    ['production.json', slotPath]
+  );
   assert.deepEqual(document.assemblies, tracker.assemblies);
   assert.equal(document.spreadsheetId, tracker.spreadsheetId);
   client.load = async () => ({ head: sha(8), data: document });

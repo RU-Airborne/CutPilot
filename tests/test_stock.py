@@ -36,13 +36,21 @@ class StockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             result = export_parts(project, d)
             root = Path(result["directory"])
-            rows = json.loads((root / "manifest.json").read_text())["parts"]
+            manifest = json.loads((root / "manifest.json").read_text())
+            rows = manifest["parts"]
+            self.assertEqual(manifest["units"], "in")
+            self.assertEqual([r["thicknessIn"] for r in rows], [0.125, 0.25])
+            self.assertEqual(Path(rows[0]["pdf"]).parent.name, "Plywood-0.125in")
+            header = (root / "cut-list.csv").read_text().splitlines()[0]
+            self.assertIn("thicknessIn", header)
+            self.assertNotIn("Mm", header)
             self.assertEqual([r["thicknessMm"] for r in rows], [3.175, 6.35])
             self.assertEqual([r["cadThicknessMm"] for r in rows], [first["thickness"]] * 2)
             self.assertNotEqual(Path(rows[0]["pdf"]).parent, Path(rows[1]["pdf"]).parent)
             operations = []
             for row in rows:
                 doc = PdfReader(root / row["pdf"])
+                self.assertEqual(doc.metadata.subject, f"Stock thickness {row['thicknessIn']} in")
                 operations.append(ContentStream(doc.pages[0].get_contents(), doc).operations)
             self.assertEqual(operations[0], operations[1])
             path = Path(d) / "tracker.csv"

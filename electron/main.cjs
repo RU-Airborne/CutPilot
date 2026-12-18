@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, safeStorage } = require('electron');
 const { GoogleAccount } = require('./google-auth.cjs');
-const { teamClient } = require('./google-client.cjs');
+const { isAirborneMember, teamClient } = require('./google-client.cjs');
 const { GoogleSheets } = require('./google-sheets.cjs');
 const { GitHubAccount } = require('./github-auth.cjs');
 const { GitHub, checkoutSource, linkValid, repository } = require('./github.cjs');
@@ -153,12 +153,19 @@ function register(channel, fn) {
 if (primary)
   app.whenReady().then(() => {
     const githubAccount = new GitHubAccount(app.getPath('userData'), safeStorage);
-    googleAccount = new GoogleAccount(app.getPath('userData'), safeStorage, (url) => shell.openExternal(url), {
-      resolveClient: (signal) => teamClient(githubAccount, signal),
-    });
+    googleAccount = new GoogleAccount(
+      app.getPath('userData'),
+      safeStorage,
+      (url) => shell.openExternal(url),
+      {
+        isTeamMember: (signal) => isAirborneMember(githubAccount, signal),
+        resolveClient: (signal) => teamClient(githubAccount, signal),
+      }
+    );
     const sheets = new GoogleSheets((route, options) => googleAccount.request(route, options));
     const github = new GitHub(githubAccount, app.getPath('userData'));
     const production = new (require('./production.cjs').Production)(github);
+    register('production-set-sheet', (source, previous, id) => production.setSheet(source, previous, id));
     register('production-read', (source) => production.read(source));
     register('share-step', (source, head) => production.shareStep(source, head));
     register('production-write', (source, head, assembly, sheet, step) =>
@@ -236,6 +243,7 @@ if (primary)
             { type: 'separator' },
             { label: 'Import BOM…', accelerator: 'CmdOrCtrl+Shift+B', click: send('bom') },
             { label: 'Cut tracker', click: send('tracker') },
+            { label: 'Export tracker as XLSX…', click: send('export-tracker') },
             { label: 'PDF export', accelerator: 'CmdOrCtrl+E', click: send('export') },
             { type: 'separator' },
             {
@@ -307,10 +315,18 @@ if (primary)
     });
     register('github-status', () => serialGitHub(() => githubAccount.status(true)));
     register('check-for-update', () => github.checkForUpdate(app.getVersion()));
-    register('github-sign-in', (token) => serialGitHub(() => githubAccount.signIn(token)));
-    register('github-use-existing-sign-in', () => serialGitHub(() => githubAccount.signIn(undefined, false)));
+    const changeGitHubAccount = (change) =>
+      serialGitHub(async () => {
+        const status = await change();
+        googleAccount.clearTeamSetup();
+        return status;
+      });
+    register('github-sign-in', (token) => changeGitHubAccount(() => githubAccount.signIn(token)));
+    register('github-use-existing-sign-in', () =>
+      changeGitHubAccount(() => githubAccount.signIn(undefined, false))
+    );
     register('github-cancel-sign-in', () => githubAccount.cancelSignIn());
-    register('github-sign-out', () => serialGitHub(() => githubAccount.signOut()));
+    register('github-sign-out', () => changeGitHubAccount(() => githubAccount.signOut()));
     register('github-repositories', () => github.repositories());
     register('github-branches', (repo) => github.branches(repo));
     register('github-branch-heads', (repo) => github.branchHeads(repo));
@@ -464,6 +480,7 @@ if (primary)
       return r.canceled ? null : cad({ action: 'export', project, directory: r.filePaths[0], partIds });
     });
     register('google-status', () => googleAccount.status());
+    register('google-prepare-team', () => googleAccount.prepareTeamSetup());
     register('google-configure', () =>
       serialGoogle(async () => {
         const file = await pick('Google Desktop OAuth client', ['json']);
@@ -475,10 +492,18 @@ if (primary)
     register('google-sign-in', () => serialGoogle(() => googleAccount.signIn()));
     register('google-cancel-sign-in', () => googleAccount.cancel?.());
     register('google-sign-out', () => serialGoogle(() => googleAccount.signOut()));
+    register('google-find', (id, source) => serialGoogle(() => sheets.find(id, source)));
     register('google-connect', (url, project) => serialGoogle(() => sheets.connect(url, project)));
     register('google-create', (project) => serialGoogle(() => sheets.create(project)));
     register('google-sync', (link, events, parts) =>
-      serialGoogle(async () => sheets.sync(link, events, (await googleAccount.status()).email, parts))
+      serialGoogle(async () => {
+        const github = events.length
+          ? await serialGitHub(() => githubAccount.status()).catch(() => undefined)
+          : undefined;
+        const by =
+          github?.signedIn && github.login ? '@' + github.login : (await googleAccount.status()).email;
+        return sheets.sync(link, events, by, parts);
+      })
     );
     register('google-report', (input, project, preview) =>
       serialGoogle(() => sheets.report(input, project, preview))

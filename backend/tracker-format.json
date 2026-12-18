@@ -1,10 +1,15 @@
 {
+  "materialPresets": { "Balsa": 1, "Basswood": 0, "Plywood": 3, "Other": 12 },
+  "lightPalette": [
+    "#2563eb", "#d97706", "#0891b2", "#7c3aed", "#db2777", "#16a34a", "#ea580c", "#a16207",
+    "#059669", "#e11d48", "#4f46e5", "#65a30d", "#64748b", "#c026d3", "#047857", "#92400e"
+  ],
   "worksheet": "Laser-Cutting Part Status Track",
   "font": "Arial",
   "bodySize": 10,
   "headerSize": 12,
   "rowHeight": 22.5,
-  "headers": ["Part Name", "Subsystem", "CAD File", "Version of Lasercut Part", "Cut Ready?", "Lasercut File", "Material", "Cut Status", "Date Cut", "Comments", "Required", "Spare", "Pieces cut", "Remaining", "Thickness (mm)"],
+  "headers": ["Part Name", "Subsystem", "CAD File", "Version of Lasercut Part", "Cut Ready?", "Lasercut File", "Material", "Cut Status", "Date Cut", "Comments", "Required", "Spare", "Pieces cut", "Remaining", "Thickness (in)"],
   "widths": [27.63, 21.75, 18.88, 26.38, 12.63, 56.13, 14.5, 19.88, 16.75, 40.01, 12, 10, 12, 12, 17],
   "text": "000000",
   "background": "FFFFFF",

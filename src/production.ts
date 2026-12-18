@@ -1,7 +1,7 @@
 import type { CutHistory, GitSelection, GitSource, Part, Project, RecordedCut } from './types';
 import { ready, validateProject } from './model';
 import { validLabel } from './partLabel';
-import { taperMode } from './taper';
+import { selectTaperProfile, taperMode } from './taper';
 
 const fields = [
   'name',
@@ -79,6 +79,7 @@ export interface Remote {
   needsReadme?: boolean;
   assembly?: Assembly;
   spreadsheetId?: string;
+  spreadsheetUnlinked?: boolean;
   stepShared?: boolean;
   stepOutdated?: boolean;
   stepBytes?: number;
@@ -296,7 +297,17 @@ export function receive(project: Project, data: Assembly, priorModels = new Map<
       (row.name !== part.name && !validLabel(row.name))
     )
       throw new Error('Cannot match shared part to this CAD revision.');
-    const next = { ...part, ...pick(row, fields), id: row.id, instances, mesh: instances[0].mesh };
+    // Only the choice of outline comes from GitHub. The verified CAD supplies
+    // the geometry, and the team's review applies to that specific outline.
+    const mode = row.mode;
+    if (mode !== '' && mode !== 'side' && mode !== 'larger' && mode !== 'smaller')
+      throw new Error('Invalid team profile for ' + row.name + '.');
+    if (!!mode !== !!part.profileOptions)
+      throw new PlacementMismatch(
+        'The tapered profiles for ' + row.name + ' differ. Refresh the CAD and try again.'
+      );
+    const matched = mode ? selectTaperProfile(part, mode) : part;
+    const next = { ...matched, ...pick(row, fields), id: row.id, instances, mesh: instances[0].mesh };
     if (!row.previous) next.previousCut = undefined;
     else if (row.previous !== next.previousCut?.cut || row.prior?.revision !== next.previousCut?.revision) {
       const prior = row.prior;
@@ -316,8 +327,6 @@ export function receive(project: Project, data: Assembly, priorModels = new Map<
       if (!profile) throw new Error('Unable to match the previous cut profile.');
       next.previousCut = { ...prior, profile, cut: row.previous, thickness: old.thickness };
     }
-    if (row.mode !== (part.profileOptions ? taperMode(part) : ''))
-      throw new Error('Choose the team’s tapered profile in Settings before syncing.');
     if (!ready(next)) next.reviewed = false;
     else next.cadUpdated = false;
     return next;

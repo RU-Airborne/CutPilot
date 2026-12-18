@@ -30,8 +30,8 @@ function useTiming(key: string, options: typeof checks, fallback: string) {
   };
 }
 export function useTeamTiming() {
-  const poll = useTiming('cutpilot.team.pollMs', checks, '300000');
-  const delay = useTiming('cutpilot.team.delayMs', delays, '300000');
+  const poll = useTiming('cutpilot.team.pollMs', checks, '15000');
+  const delay = useTiming('cutpilot.team.delayMs', delays, '30000');
   return { poll, delay };
 }
 

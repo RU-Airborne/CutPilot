@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { withMaterials } from './materials';
 import { applySheetSnapshot } from './sheets';
 import { saveWorkspace } from './storage';
 import type { Project } from './types';
@@ -11,6 +12,7 @@ function sameSheet(a: Project, b: Project) {
     a.source === b.source &&
     b.googleSheet?.spreadsheetId === link.spreadsheetId &&
     b.googleSheet.partSheetId === link.partSheetId &&
+    b.googleSheet.assemblyKey === link.assemblyKey &&
     b.googleSheet.logSheetId === link.logSheetId
   );
 }
@@ -26,36 +28,41 @@ export function useSheetSync(
   const [syncing, setSyncing] = useState(false),
     [syncError, setSyncError] = useState(''),
     [lastSync, setLastSync] = useState('');
-  const send = useCallback(async (project: Project) => {
-    if (running.current) return running.current;
-    const link = project.googleSheet;
-    if (!link || !window.cutpilot) return;
-    const operation = (async () => {
-      setSyncing(true);
-      try {
-        // Persist operation IDs before any write; uncertain responses can be retried.
-        await saveWorkspace(project);
-        const snapshot = await window.cutpilot!.googleSync(
-          link,
-          project.pendingCuts || [],
-          project.pendingPartUpdates || []
-        );
-        const merge = (p: Project) => (sameSheet(project, p) ? applySheetSnapshot(p, snapshot) : p);
-        setProject(merge);
-        setSyncError('');
-        setLastSync(snapshot.syncedAt);
-        return merge;
-      } catch (e) {
-        setSyncError(e instanceof Error ? e.message : String(e));
-        return;
-      } finally {
-        setSyncing(false);
-        running.current = null;
-      }
-    })();
-    running.current = operation;
-    return operation;
-  }, [setProject]);
+  const send = useCallback(
+    async (project: Project) => {
+      if (running.current) return running.current;
+      const link = project.googleSheet;
+      if (!link || !window.cutpilot) return;
+      const operation = (async () => {
+        setSyncing(true);
+        try {
+          // Persist operation IDs before any write; uncertain responses can be retried.
+          await saveWorkspace(project);
+          const snapshot = await window.cutpilot!.googleSync(
+            withMaterials(link),
+            project.pendingCuts || [],
+            project.pendingPartUpdates || []
+          );
+          const merge = (p: Project) => (sameSheet(project, p) ? applySheetSnapshot(p, snapshot) : p);
+          setProject(merge);
+          if (sameSheet(project, current.current)) {
+            setSyncError('');
+            setLastSync(snapshot.syncedAt);
+          }
+          return merge;
+        } catch (e) {
+          if (sameSheet(project, current.current)) setSyncError(e instanceof Error ? e.message : String(e));
+          return;
+        } finally {
+          setSyncing(false);
+          running.current = null;
+        }
+      })();
+      running.current = operation;
+      return operation;
+    },
+    [setProject]
+  );
   const sync = useCallback(async () => !!(await send(current.current)), [send]);
   // Switching assemblies can beat the edit timer or an earlier read. Save
   // the acknowledged totals in Recent projects, or keep the queue offline.
@@ -72,6 +79,10 @@ export function useSheetSync(
     return merge ? merge(next) : next;
   }
   const id = project.googleSheet?.spreadsheetId;
+  useEffect(() => {
+    setLastSync('');
+    setSyncError('');
+  }, [id, project.importedAt]);
   // A readiness toggle can replace an edit without changing the queue length.
   const pending = [...(project.pendingCuts ?? []), ...(project.pendingPartUpdates ?? [])]
     .map((e) => e.id)

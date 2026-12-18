@@ -1,5 +1,8 @@
+import { withMaterials } from '../materials';
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
+import { Github, Users, X } from 'lucide-react';
+import TeamSheets, { type SheetControls } from './TeamSheets';
+import { applySheetSnapshot, sheetPartKey, withRepositorySheet } from '../sheets';
 import { useTeamTiming } from './TeamSyncSettings';
 import { syncReport } from '../teamReport';
 import { withSubassemblyCuts } from '../subassemblies';
@@ -15,64 +18,61 @@ import {
   type ChildAssembly,
 } from '../production';
 import { needsPreparation, sourceIdentity, applyGitSnapshot, reconcileGitProject } from '../github';
-import { applyTaperMode, savedTaperMode } from '../taper';
 import { validateProject } from '../model';
 import { saveWorkspace } from '../storage';
 import type { Project } from '../types';
 
 type Mode = 'check' | 'step' | 'share' | 'join' | 'sync';
-type Publish = { sheet?: string };
-const sheetUrl = (id?: string) => (id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit' : '');
-function sheetId(value: string) {
-  return value
-    .trim()
-    .match(/^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]{20,150})(?:[/?#]|$)/)?.[1];
-}
 type Props = {
   beforeSwitch: React.Ref<() => Promise<Project | undefined>>;
   prepareStep?: () => Promise<void>;
-  draft?: string;
+  checkingCad: boolean;
   project: Project;
   setProject: React.Dispatch<React.SetStateAction<Project>>;
   signedIn: boolean;
-  googleSignedIn: boolean;
+  sheets: SheetControls;
   paused: boolean;
   signIn: () => void;
 };
 export default function TeamTracking({
   beforeSwitch,
   prepareStep,
-  draft,
+  checkingCad,
   project,
   setProject,
   signedIn,
-  googleSignedIn,
+  sheets,
   paused,
   signIn,
 }: Props) {
-  const source = project.gitSource!,
+  const googleSignedIn = sheets.account.signedIn;
+  const source = project.gitSource,
     base = project.teamBase;
   const { poll, delay } = useTeamTiming();
   const waitingForEdit = useRef(false);
-  const pref =
-    'cutpilot.team.' +
-    JSON.stringify([
-      source.repository.toLowerCase(),
-      source.branch,
-      source.assembly,
-      source.configuration || '',
-    ]);
+  const pref = source
+    ? 'cutpilot.team.' +
+      JSON.stringify([
+        source.repository.toLowerCase(),
+        source.branch,
+        source.assembly,
+        source.configuration || '',
+      ])
+    : '';
   const [enabled, enable] = useState(() => !!base && localStorage.getItem(pref) === 'on');
-  const [remote, setRemote] = useState<Remote>(),
+  const [remote, storeRemote] = useState<Remote & { checkedCommit?: string }>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  function setRemote(result: Remote) {
+    storeRemote({ ...result, checkedCommit: source?.commit });
+  }
   const [show, setShow] = useState(false);
   const [reportIssue, setReportIssue] = useState('');
-  const [link, setLink] = useState('');
+  const [sheetIssue, setSheetIssue] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
   const stepPref = pref + '.step';
   const [shareStep, setShareStep] = useState(() => localStorage.getItem(stepPref) !== 'off');
   const pending = !!(project.pendingCuts?.length || project.pendingPartUpdates?.length);
-  const invalidLink = !remote?.spreadsheetId && !!link.trim() && !sheetId(link);
   const dialog = useRef<HTMLDialogElement>(null),
     running = useRef<Promise<Project | undefined> | null>(null),
     latest = useRef(project);
@@ -81,15 +81,57 @@ export default function TeamTracking({
     if (show) dialog.current?.showModal();
   }, [show]);
   const blocked =
+    !source ||
     project.parts.some((p) => !p.git) ||
     needsPreparation(project) ||
     !!project.partialImport ||
     !!project.exportBlocked ||
     !project.parts.length;
   const [localChildren, setLocalChildren] = useState<ChildAssembly[]>();
-  const revision = source.preparedCommit;
+  const revision = source?.preparedCommit;
+  const automaticStep = useRef<string>();
+  const [stepCheck, checkAfterStep] = useState(0);
+  const rebuildWarning = project.sourceWarnings?.some((s) => /rebuild incomplete|did not rebuild/i.test(s));
+  const active = !!source && enabled && !!base;
+  const missingStep = remote?.checkedCommit === revision && remote?.stepBytes === 0 && !remote.stepShared;
+  // A saved project may have current profiles but no transferable STEP bundle.
+  // Only the connected assembly can start SolidWorks. Try once per revision and
+  // re-read the team head and STEP status before publishing the prepared data.
   useEffect(() => {
-    if (blocked || base || !/\.sldasm$/i.test(source.assembly)) return;
+    if (
+      !active ||
+      !signedIn ||
+      !shareStep ||
+      !missingStep ||
+      !revision ||
+      !prepareStep ||
+      blocked ||
+      rebuildWarning ||
+      checkingCad ||
+      paused ||
+      busy ||
+      error ||
+      automaticStep.current === revision
+    )
+      return;
+    automaticStep.current = revision;
+    void prepareStep().then(() => checkAfterStep((n) => n + 1));
+  }, [
+    active,
+    signedIn,
+    shareStep,
+    missingStep,
+    revision,
+    prepareStep,
+    blocked,
+    rebuildWarning,
+    checkingCad,
+    paused,
+    busy,
+    error,
+  ]);
+  useEffect(() => {
+    if (!source || blocked || base || !/\.sldasm$/i.test(source.assembly)) return;
     let active = true;
     const request = window.cutpilot?.subassemblyCuts?.(source);
     request
@@ -111,9 +153,55 @@ export default function TeamTracking({
     if (updated !== project) setProject((p) => (p === project ? updated : p));
   }, [project, localChildren, remote, paused, blocked, base, setProject]);
   const dirty = enabled && !!base && !blocked && !equal(snapshot(project), base);
-  async function perform(mode: Mode, publish?: Publish): Promise<Project | undefined> {
+  async function followSheet(result: Remote) {
+    const id = result.spreadsheetId;
+    if (!source) return;
+    if (!id && !result.spreadsheetUnlinked && !project.teamSheetId) {
+      setSheetIssue('');
+      return;
+    }
+    if (pending) {
+      if (project.googleSheet?.spreadsheetId !== id)
+        setSheetIssue('Sync pending edits to the previous spreadsheet before switching links.');
+      return;
+    }
+    const sameLink = (p: Project) =>
+      sourceIdentity(p) === sourceIdentity(project) &&
+      p.googleSheet?.spreadsheetId === project.googleSheet?.spreadsheetId &&
+      p.teamSheetId === project.teamSheetId &&
+      !p.pendingCuts?.length &&
+      !p.pendingPartUpdates?.length;
+    // Drop stale tab IDs even if the new file needs Google sign-in or a new section.
+    setProject((p) => (sameLink(p) ? withRepositorySheet(p, id) : p));
+    setSheetIssue('');
+    if (!id || blocked || base || !googleSignedIn || project.googleSheet?.spreadsheetId === id) return;
+    try {
+      const snapshot = await window.cutpilot!.googleFind(id, source);
+      if (
+        !snapshot ||
+        snapshot.link.spreadsheetId !== id ||
+        !project.parts.some(
+          (part) => part.included && snapshot.link.keys.includes(sheetPartKey(part.id, part.revision))
+        )
+      )
+        return;
+      setProject((p) =>
+        sourceIdentity(p) === sourceIdentity(project) &&
+        p.teamSheetId === id &&
+        !p.googleSheet &&
+        !p.teamBase &&
+        p.parts === project.parts &&
+        !needsPreparation(p)
+          ? applySheetSnapshot(p, snapshot, true)
+          : p
+      );
+    } catch (e) {
+      setSheetIssue(e instanceof Error ? e.message : String(e));
+    }
+  }
+  async function perform(mode: Mode, publish = false): Promise<Project | undefined> {
     const api = window.cutpilot;
-    if (!signedIn || !api?.productionRead || paused) return;
+    if (!source || !signedIn || !api?.productionRead || paused) return;
     setBusy(true);
     try {
       if (mode === 'step') {
@@ -123,7 +211,8 @@ export default function TeamTracking({
         setRemote(result);
         if (response.conflict && !result.stepShared)
           throw new Error('Team data changed. Review the latest status and try sharing STEP files again.');
-        if (!result.stepShared) throw new Error('Could not verify the shared STEP files. Check for CAD updates.');
+        if (!result.stepShared)
+          throw new Error('Could not verify the shared STEP files. Check for CAD updates.');
         setError('');
         return;
       }
@@ -135,20 +224,22 @@ export default function TeamTracking({
         const result = await api.productionRead(source);
         setRemote(result);
         if (mode === 'check') {
-          if (result.spreadsheetId && result.spreadsheetId !== project.teamSheetId) {
-            setProject((p) =>
-              sourceIdentity(p) === sourceIdentity(project) ? { ...p, teamSheetId: result.spreadsheetId } : p
-            );
-          }
+          await followSheet(result);
           setError('');
           return;
         }
         const other = result.assembly;
-        if (publish?.sheet && result.spreadsheetId && publish.sheet !== result.spreadsheetId)
+        if (
+          publish &&
+          (result.spreadsheetId !== project.teamSheetId ||
+            (project.googleSheet && result.spreadsheetUnlinked))
+        ) {
+          await followSheet(result);
           throw new Error(
-            'A teammate already shared a different spreadsheet. Check the team link before continuing.'
+            'The repository spreadsheet changed. Check the Google Sheets section and try again.'
           );
-        const sharedId = result.spreadsheetId || (publish ? publish.sheet : project.teamSheetId);
+        }
+        const sharedId = result.spreadsheetId || (publish ? project.googleSheet?.spreadsheetId : undefined);
         // Consult the latest head on every retry, including background sync.
         const sendStep = !!result.stepBytes && !result.stepShared && localStorage.getItem(stepPref) !== 'off';
         if (mode === 'share' && other && !equal({ ...local!, updatedAt: other.updatedAt }, other))
@@ -178,10 +269,7 @@ export default function TeamTracking({
               return receive(candidate, other!, models);
             } catch (e) {
               if (!(e instanceof PlacementMismatch) || !result.stepShared) throw e;
-              const shared = applyTaperMode(
-                validateProject(await api.githubPrepare(source, other!.commit, true)),
-                savedTaperMode()
-              );
+              const shared = validateProject(await api.githubPrepare(source, other!.commit, true));
               if (shared.partialImport || shared.exportBlocked || needsPreparation(shared))
                 throw new Error('The shared STEP export is incomplete. Check for CAD updates.');
               const matched = receive(shared, other!, models);
@@ -199,10 +287,11 @@ export default function TeamTracking({
             // Reconstruct the old geometry from the pinned GitHub commit so the
             // normal outline comparison can safely carry cuts onto new CAD.
             const old = validateProject(await api.githubPrepare(source, other!.commit));
-            const previous = await loadShared(applyTaperMode(old, savedTaperMode()));
+            const previous = await loadShared(old);
             updated = reconcileGitProject(applyGitSnapshot(previous, source), project);
             updated = { ...updated, importedAt: project.importedAt, teamBase: other };
           } else updated = await loadShared(project);
+          if (sharedId && !result.spreadsheetId) await api.productionSetSheet(source, null, sharedId);
         } else {
           if (base && other) {
             if (other.commit !== source.preparedCommit && base.commit !== other.commit)
@@ -228,12 +317,13 @@ export default function TeamTracking({
           throw new Error('The local project changed during sync. Check your edits and try again.');
         if (publish && sharedId && googleSignedIn) {
           try {
-            await api.googleReport(sharedId, updated, 'ensure');
+            await api.googleReport(sharedId, withMaterials(updated), 'ensure');
           } catch (e) {
             setReportIssue(e instanceof Error ? e.message : String(e));
           }
         }
-        const withSheet = (p: Project) => ({ ...p, googleSheet: undefined, teamSheetId: sharedId });
+        const withSheet = (p: Project) =>
+          withRepositorySheet({ ...p, googleSheet: undefined, trackerUrl: undefined }, sharedId);
         if (mode !== 'sync' || !equal(base, updated.teamBase) || sharedId !== project.teamSheetId) {
           const team = updated.teamBase!;
           // Preserve edits made while the request was in flight. The next pass
@@ -290,34 +380,22 @@ export default function TeamTracking({
     return sync('sync');
   });
   useEffect(() => {
-    if (!signedIn || paused) return;
+    if (!source || !signedIn || paused) return;
     const run = () => {
       if (!waitingForEdit.current) void operate.current(enabled && base && !blocked ? 'sync' : 'check');
     };
-    if (!blocked || !enabled) run();
-    const timer = setInterval(() => {
-      if (!blocked || !enabled) run();
-    }, Number(poll.value));
+    run();
+    const timer = setInterval(run, Number(poll.value));
     window.addEventListener('online', run);
     return () => {
       clearInterval(timer);
       window.removeEventListener('online', run);
     };
-  }, [enabled, signedIn, paused, blocked, !!base, poll.value]);
+  }, [enabled, signedIn, googleSignedIn, paused, blocked, !!base, poll.value, revision, stepCheck]);
   // Start the timer on the first pending edit. Continued cutting should
   // not postpone a batch indefinitely. operate.current uses the latest edits.
   useEffect(() => {
-    if (
-      !signedIn ||
-      paused ||
-      busy ||
-      error ||
-      !enabled ||
-      !base ||
-      blocked ||
-      (!dirty && (!project.teamSheetId || remote?.spreadsheetId))
-    )
-      return;
+    if (!signedIn || paused || busy || error || !enabled || !base || blocked || !dirty) return;
     waitingForEdit.current = true;
     const timer = setTimeout(() => {
       waitingForEdit.current = false;
@@ -327,20 +405,7 @@ export default function TeamTracking({
       waitingForEdit.current = false;
       clearTimeout(timer);
     };
-  }, [
-    delay.value,
-    signedIn,
-    paused,
-    busy,
-    error,
-    enabled,
-    dirty,
-    blocked,
-    project.teamSheetId,
-    remote?.spreadsheetId,
-    !!base,
-  ]);
-  const active = enabled && !!base;
+  }, [delay.value, signedIn, paused, busy, error, enabled, dirty, blocked, !!base]);
   const watching =
     active &&
     googleSignedIn &&
@@ -390,31 +455,26 @@ export default function TeamTracking({
     };
   }, [watching, project.teamSheetId, project.reportSeed?.id, revision, setProject]);
   const joining = !active && !!remote?.assembly;
-  const label =
-    error || reportIssue
-      ? 'Sync issue'
-      : active && (!signedIn || blocked || dirty)
-        ? !signedIn
-          ? 'Sign in'
-          : blocked
-            ? 'Cuts on hold'
-            : 'Pending'
-        : 'Team sync';
+  const issue = error || reportIssue || sheetIssue || (project.googleSheet && sheets.syncError);
+  const label = issue
+    ? 'Team sync'
+    : active && (!signedIn || blocked || dirty)
+      ? !signedIn
+        ? 'Sign in'
+        : blocked
+          ? 'Cuts on hold'
+          : 'Pending'
+      : 'Team sync';
   function open() {
-    const known = project.googleSheet?.spreadsheetId || project.teamSheetId;
-    const recent =
-      project.trackerUrl || localStorage.getItem('cutpilot.sheet.' + source.repository.toLowerCase()) || '';
-    setLink(known ? sheetUrl(known) : (draft ?? sheetUrl(sheetId(recent))));
     setShow(true);
-    void operate.current('check');
+    if (source) void operate.current('check');
   }
   function submit() {
     if (!active && !remote) {
       void operate.current('check');
       return;
     }
-    const sheet = remote?.spreadsheetId || sheetId(link);
-    void operate.current(active ? 'sync' : joining ? 'join' : 'share', { sheet });
+    void operate.current(active ? 'sync' : joining ? 'join' : 'share', true);
   }
   function leave() {
     localStorage.removeItem(pref);
@@ -428,8 +488,10 @@ export default function TeamTracking({
       <button
         aria-haspopup="dialog"
         aria-expanded={show}
-        className={'barbtn team-button' + (error || reportIssue ? ' issue' : '')}
-        title={error || reportIssue || 'Manage shared cuts for ' + source.branch + ' on GitHub'}
+        ref={trigger}
+        className={'barbtn team-button' + (issue ? ' issue' : '')}
+        aria-label={label === 'Team sync' ? 'Team sync' : 'Team sync · ' + label}
+        title={issue || 'Manage team sync and Google Sheets'}
         onClick={open}
       >
         <Users size={15} />
@@ -437,153 +499,192 @@ export default function TeamTracking({
       </button>
       {show && (
         <dialog
-          onClose={() => setShow(false)}
+          onClose={(event) => {
+            if (event.target !== event.currentTarget) return;
+            setShow(false);
+            trigger.current?.focus();
+          }}
+          onCancel={(event) => {
+            if (paused) event.preventDefault();
+          }}
           className="modal team-dialog"
           ref={dialog}
           aria-label="Team sync"
         >
-          <h2>Team sync</h2>
-          <p>
-            {source.repository} · {source.branch} · {source.assembly}
-          </p>
-          <p>
-            Cut counts and warnings apply to <strong>{source.branch}</strong>. Everyone with repository access
-            can read labels, materials, comments and cut history, including recorded names or emails.
-          </p>
-          {remote?.spreadsheetId ? (
-            <div className="team-option">
-              Team spreadsheet
-              <input
-                type="url"
-                aria-label="Team spreadsheet"
-                readOnly
-                value={sheetUrl(remote.spreadsheetId)}
-              />
+          <div className="team-heading">
+            <div>
+              <h2>Team sync</h2>
+              <small>
+                {source ? [source.repository, source.branch, source.assembly].join(' · ') : project.name}
+              </small>
             </div>
-          ) : (
-            <label className="team-option">
-              Google Sheets link (optional)
-              <input
-                type="url"
-                placeholder="https://docs.google.com/spreadsheets/d/…"
-                value={link}
-                onChange={(e) => setLink(e.target.value)}
-              />
-              {invalidLink && <span role="alert">Enter a Google Sheets link or leave this blank.</span>}
-            </label>
-          )}
-          {(remote?.spreadsheetId || link) && (
-            <p>
-              Continuing shares this spreadsheet link with the repository. Google still controls access. When
-              signed in to Google, CutPilot reuses this model’s tab or creates it if missing.
-            </p>
-          )}
-          <div className="team-option">
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={shareStep}
-                onChange={(e) => {
-                  const enabled = e.target.checked;
-                  localStorage.setItem(stepPref, enabled ? 'on' : 'off');
-                  setShareStep(enabled);
-                }}
-              />
-              Share STEP files automatically
-            </label>
-            {signedIn &&
-              !blocked &&
-              remote &&
-              (remote.stepShared ? (
-                <span>STEP files are available. Part placements are checked when loading team cuts.</span>
-              ) : remote.stepBytes ? (
-                <>
-                  <span>Ready to share · {(remote.stepBytes / 1048576).toFixed(1)} MB</span>
-                  {!active && (
-                    <>
-                      <button disabled={busy || paused} onClick={() => void operate.current('step')}>
-                        Share STEP files only
-                      </button>
-                      <span>Anyone with repository access can open the model. Cuts and Sheets stay unchanged.</span>
-                    </>
-                  )}
-                </>
-              ) : project.sourceWarnings?.some((s) => /rebuild incomplete|did not rebuild/i.test(s)) ? (
-                <span>Resolve the SolidWorks rebuild warnings before sharing STEP files.</span>
+            <button
+              className="subtle"
+              aria-label="Close Team sync"
+              disabled={paused}
+              onClick={() => dialog.current?.close()}
+            >
+              <X size={17} />
+            </button>
+          </div>
+          {source && (
+            <section className="sync-section github-section" aria-labelledby="team-github">
+              <div className="sync-heading">
+                <Github size={18} />
+                <h3 id="team-github">GitHub</h3>
+                <span
+                  className={
+                    'sync-badge' +
+                    (active && signedIn && !blocked && !dirty && !(shareStep && missingStep)
+                      ? ' connected'
+                      : '')
+                  }
+                >
+                  {!signedIn
+                    ? 'Signed out'
+                    : !active
+                      ? 'Not syncing'
+                      : blocked
+                        ? 'Waiting for CAD'
+                        : dirty
+                          ? 'Pending'
+                          : shareStep && missingStep
+                            ? 'STEP pending'
+                            : 'In sync'}
+                </span>
+              </div>
+              {active ? (
+                <p>Last shared update {new Date(base.updatedAt).toLocaleString()}</p>
               ) : (
-                <>
-                  {remote.stepOutdated && <span>The shared STEP files are for an older CAD revision.</span>}
-                  {prepareStep && (
-                    <button
-                      disabled={busy || paused}
-                      onClick={() => {
-                        dialog.current?.close();
-                        void prepareStep();
-                      }}
-                    >
-                      Prepare STEP files in SolidWorks
-                    </button>
-                  )}
-                </>
-              ))}
-          </div>
-          {active && (
-            <p>Changes sync automatically. Last shared update {new Date(base.updatedAt).toLocaleString()}.</p>
+                <p>
+                  {joining && 'Sync starts with the team’s cut counts. '}
+                  Everyone with repository access can see part names, materials, comments and who cut what.
+                </p>
+              )}
+              <div className="team-option">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={shareStep}
+                    onChange={(e) => {
+                      const enabled = e.target.checked;
+                      localStorage.setItem(stepPref, enabled ? 'on' : 'off');
+                      setShareStep(enabled);
+                    }}
+                  />
+                  Include STEP files
+                </label>
+                {signedIn &&
+                  !blocked &&
+                  remote &&
+                  (remote.stepShared ? (
+                    <span>STEP files are available for this assembly.</span>
+                  ) : remote.stepBytes ? (
+                    <>
+                      <span>Ready to share · {(remote.stepBytes / 1048576).toFixed(1)} MB</span>
+                      {!active && (
+                        <>
+                          <button disabled={busy || paused} onClick={() => void operate.current('step')}>
+                            Share STEP files only
+                          </button>
+                          <span>
+                            Anyone with repository access can open the model. Cuts and Sheets stay unchanged.
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : rebuildWarning ? (
+                    <span>Resolve the SolidWorks rebuild warnings before sharing STEP files.</span>
+                  ) : (
+                    <>
+                      {shareStep &&
+                        (!prepareStep ? (
+                          <span>Waiting for a Windows teammate to share STEP files for this revision.</span>
+                        ) : active ? (
+                          <span>
+                            {automaticStep.current === revision && !paused && !checkingCad
+                              ? 'STEP files are still missing. Retry preparation in SolidWorks.'
+                              : 'Preparing STEP files for this assembly…'}
+                          </span>
+                        ) : (
+                          <span>
+                            CutPilot will prepare missing STEP files in SolidWorks when you start syncing.
+                          </span>
+                        ))}
+                      {prepareStep &&
+                        (!shareStep ||
+                          (active && automaticStep.current === revision && !paused && !checkingCad)) && (
+                          <button
+                            disabled={busy || paused}
+                            onClick={() => {
+                              dialog.current?.close();
+                              void prepareStep();
+                            }}
+                          >
+                            Prepare STEP files in SolidWorks
+                          </button>
+                        )}
+                    </>
+                  ))}
+              </div>
+              {blocked && (
+                <p>
+                  Waiting for complete CAD. Local cut edits stay on this device until preparation succeeds.
+                </p>
+              )}
+              {pending && <p>Sync pending Google Sheets edits first.</p>}
+              {project.googleSheet && !project.teamSheetId && !pending && (
+                <p>Sharing cuts also shares the current spreadsheet link with this repository.</p>
+              )}
+              {error && (
+                <p role="alert" className="github-error">
+                  {error}
+                </p>
+              )}
+              <div className="sync-actions">
+                {active && (
+                  <button disabled={busy} onClick={leave}>
+                    Stop syncing here
+                  </button>
+                )}
+                {!signedIn ? (
+                  <button
+                    onClick={() => {
+                      dialog.current?.close();
+                      signIn();
+                    }}
+                  >
+                    Sign in to GitHub
+                  </button>
+                ) : (
+                  <button
+                    className="primary"
+                    title={joining ? 'Start with the team’s cut counts for this assembly' : undefined}
+                    disabled={busy || paused || blocked || pending}
+                    onClick={submit}
+                  >
+                    {busy
+                      ? 'Checking…'
+                      : active
+                        ? 'Sync now'
+                        : !remote
+                          ? 'Check GitHub'
+                          : shareStep
+                            ? 'Sync cuts and STEP files'
+                            : 'Sync cuts only'}
+                  </button>
+                )}
+              </div>
+            </section>
           )}
-          {blocked && (
-            <p>Waiting for complete CAD. Local cut edits stay on this device until preparation succeeds.</p>
-          )}
-          {project.googleSheet && (
-            <p>
-              {pending
-                ? 'Sync pending Google Sheets edits first.'
-                : 'GitHub will track cuts. Keep the spreadsheet link above to import edits from the same tab. Preview differences in Cut tracker before publishing.'}
-            </p>
-          )}
-          {reportIssue && (
-            <p role="alert" className="github-error">
-              Google Sheets · {reportIssue}
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="github-error">
-              {error}
-            </p>
-          )}
-          <div className="modal-actions">
-            <button onClick={() => dialog.current?.close()}>Close</button>
-            {active && (
-              <button disabled={busy} onClick={leave}>
-                Stop syncing here
-              </button>
-            )}
-            {!signedIn ? (
-              <button
-                onClick={() => {
-                  dialog.current?.close();
-                  signIn();
-                }}
-              >
-                Sign in to GitHub
-              </button>
-            ) : (
-              <button
-                className="primary"
-                disabled={busy || paused || blocked || pending || invalidLink}
-                onClick={submit}
-              >
-                {busy
-                  ? 'Checking…'
-                  : active
-                    ? 'Sync now'
-                    : !remote
-                      ? 'Check GitHub'
-                      : remote.assembly
-                        ? 'Load team version'
-                        : 'Share on GitHub'}
-              </button>
-            )}
-          </div>
+          <TeamSheets
+            {...sheets}
+            project={project}
+            setProject={setProject}
+            githubSignedIn={signedIn}
+            githubBusy={busy}
+            issue={sheetIssue || reportIssue}
+          />
         </dialog>
       )}
     </>

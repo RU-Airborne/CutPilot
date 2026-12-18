@@ -1,4 +1,5 @@
 const { headers } = require('../backend/tracker-format.json');
+const MAX_TRACKER_ROWS = 10001;
 const HEADERS = [
   ...headers,
   'CutPilot ID',
@@ -8,6 +9,71 @@ const HEADERS = [
   'Starting date',
   'Last synced cut',
 ];
+// The visible branch tracker ends at Revision. The hidden columns hold sync
+// state and the per-row numeric choices for the three dropdowns.
+const BRANCH = {
+  headers: [
+    'Name',
+    'Laser Cut Ready',
+    'Required',
+    'Spare',
+    'Pieces cut',
+    'Cut?',
+    'Material',
+    'Thickness (in)',
+    'Grain Direction',
+    'Angle (°)',
+    'Date',
+    'Review Comments',
+    'Laser Operator(s)',
+    'Date Cut',
+    'Comments',
+    'Revision',
+    'CutPilot ID',
+    'Starting cut',
+    'Starting key',
+    'Part key',
+    'Starting date',
+    'CAD File',
+    'Subsystem',
+    'Assembly key',
+    'Last synced cut',
+    'Starting operators',
+    ...['Required', 'Spare', 'Pieces cut'].flatMap((h) => [h + ' +1', h + ' total', h + ' -1']),
+    'Synced material',
+  ],
+  headerRow: 3,
+  name: 0,
+  reviewed: 1,
+  required: 2,
+  spare: 3,
+  cut: 4,
+  status: 5,
+  material: 6,
+  thickness: 7,
+  grain: 8,
+  grainAngle: 9,
+  added: 10,
+  reviewNotes: 11,
+  operator: 12,
+  date: 13,
+  notes: 14,
+  revision: 15,
+  id: 16,
+  baseline: 17,
+  baselineKey: 18,
+  key: 19,
+  baselineDate: 20,
+  cadFile: 21,
+  subsystem: 22,
+  scope: 23,
+  syncedCut: 24,
+  baselineOperators: 25,
+  choices: 26,
+  syncedMaterial: 35,
+  catalog: 36,
+  syncedGrain: 37,
+};
 const LEGACY_HEADERS = [
   'CutPilot ID',
   'Part',
@@ -87,7 +153,17 @@ const sheetKey = (id, revision) => `${id.length}:${id}:${revision || ''}`;
 const stockThickness = (p) => p.stockThickness ?? p.thickness ?? '';
 const validThickness = (value) =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1000;
-const ref = (layout, key) => `INDIRECT("${String.fromCharCode(65 + layout[key])}"&ROW())`;
+const sheetThickness = (p, inches) => {
+  const n = stockThickness(p);
+  return inches && n !== '' ? Number((n / 25.4).toPrecision(14)) : n;
+};
+function columnName(count) {
+  let name = '';
+  for (let n = count; n > 0; n = Math.floor((n - 1) / 26))
+    name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+  return name;
+}
+const ref = (layout, key) => `INDIRECT("${columnName(layout[key] + 1)}"&ROW())`;
 function checkedPart(p) {
   if (
     !p ||
@@ -133,32 +209,66 @@ function countFormula(logTitle, layout = MASTER) {
     log = quoted(logTitle);
   return `=IF(${r('baselineKey')}=${r('key')},${r('baseline')},0)+IFERROR(VLOOKUP(${r('key')},${log}!G:H,2,FALSE),0)`;
 }
-function partRow(p, _row, logTitle = 'CutPilot cuts', layout = MASTER) {
+const grainDirections = ['Parallel', 'Perpendicular', 'Free'];
+function grainLabel(part) {
+  const label = grainDirections.find((choice) => choice.toLowerCase() === part.grain);
+  if (!label && part.grain !== undefined) throw new Error('Invalid grain direction.');
+  return label || '';
+}
+// Check the cell's type before reading it. The automatic Cut? formula reads Pieces cut,
+// so only consult the checkbox value if a user has replaced its formula with a boolean.
+const branchCutFormula = (() => {
+  const r = (key) => ref(BRANCH, key);
+  const status = r('status'),
+    saved = r('syncedCut');
+  const target = r('required') + '+' + r('spare');
+  return `=IF(ISFORMULA(${status}),${saved},IF(${status},MAX(${saved},${target}),${saved}))`;
+})();
+function partRow(p, logTitle = 'CutPilot cuts', layout = MASTER, scope = '', inches = layout !== LEGACY) {
   checkedPart(p);
   const values = Array.from({ length: layout.headers.length }, () => cell(''));
   const set = (key, v) => {
     if (layout[key] !== undefined) values[layout[key]] = cell(v);
   };
   for (const key of ['id', 'name', 'revision', 'material', 'notes']) set(key, p[key] || '');
+  set('grain', grainLabel(p));
+  set('grainAngle', Number.isFinite(p.grainAngle) ? p.grainAngle : '');
+  set('syncedMaterial', p.material || '');
   set('required', p.quantity);
   set('spare', p.spare ?? 0);
-  set('thickness', stockThickness(p));
-  values[layout.pdf] = linkedCell(p.pdfUrl || '', p.pdfUrl, true);
-  set('reviewed', layout === LEGACY ? !!p.reviewed : p.reviewed ? 'Ready' : 'Not Ready');
+  set('thickness', sheetThickness(p, inches));
+  if (layout.pdf !== undefined) values[layout.pdf] = linkedCell(p.pdfUrl || '', p.pdfUrl, true);
+  set('reviewed', layout !== MASTER ? !!p.reviewed : p.reviewed ? 'Ready' : 'Not Ready');
   set('baseline', p.cut);
-  set('baselineKey', sheetKey(p.id, p.revision));
+  set('scope', scope);
+  set('baselineKey', (layout === BRANCH ? scope + ':' : '') + sheetKey(p.id, p.revision));
   set('baselineDate', p.cutDate || '');
   set('subsystem', p.subsystem || (p.assemblyPath || '').split('/').slice(1, -1).join(' / '));
   if (layout.cadFile !== undefined)
     values[layout.cadFile] = linkedCell(p.cadFile || p.sourceName || '', p.cadUrl);
   const r = (key) => ref(layout, key);
   const target = r('required') + (layout.spare !== undefined ? '+' + r('spare') : '');
-  if (layout === MASTER) {
+  if (layout !== LEGACY) {
     set('cut', p.cut);
     set('syncedCut', p.cut);
   } else values[layout.cut] = formula(countFormula(logTitle, layout));
-  values[layout.remaining] = formula(`=MAX(0,${target}-${r('cut')})`);
-  values[layout.key] = formula(`=LEN(${r('id')})&":"&${r('id')}&":"&${r('revision')}`);
+  if (layout.remaining !== undefined) values[layout.remaining] = formula(`=MAX(0,${target}-${r('cut')})`);
+  values[layout.key] = formula(
+    `=${layout === BRANCH ? r('scope') + '&":"&' : ''}LEN(${r('id')})&":"&${r('id')}&":"&${r('revision')}`
+  );
+  if (layout === BRANCH) {
+    const log = quoted(logTitle);
+    values[layout.name] = linkedCell(p.name, p.cadUrl);
+    set('baselineOperators', p.operators || '');
+    values[layout.cut] = formula(branchCutFormula);
+    values[layout.status] = formula(`=${r('cut')}=${target}`);
+    const recorded = `IFERROR(FILTER(${log}!E2:E,${log}!B2:B=${r('key')},${log}!C2:C>0,REGEXMATCH(${log}!E2:E,"@")),"")`;
+    const baseline = `IF(${r('baselineKey')}=${r('key')},${r('baselineOperators')},"")`;
+    values[layout.operator] = formula(
+      `=IF(${r('cut')}<=0,"",IFERROR(TEXTJOIN(", ",TRUE,UNIQUE(TRANSPOSE(SPLIT(TEXTJOIN(", ",TRUE,${baseline},${recorded}),", ")))),""))`
+    );
+    values[layout.date] = formula(displayFormulas(logTitle, false, layout).date);
+  }
   if (layout === MASTER) {
     const display = displayFormulas(logTitle);
     values[layout.status] = formula(display.status);
@@ -168,8 +278,8 @@ function partRow(p, _row, logTitle = 'CutPilot cuts', layout = MASTER) {
 }
 // Existing master trackers used a different label and a text date. Recognize
 // only those exact formulas when upgrading existing rows.
-function displayFormulas(logTitle, previous = false) {
-  const r = (key) => ref(MASTER, key),
+function displayFormulas(logTitle, previous = false, layout = MASTER) {
+  const r = (key) => ref(layout, key),
     log = quoted(logTitle),
     target = r('required') + '+' + r('spare');
   const status = `=IF(${r('cut')}>=${target},"Cut Successfully",IF(${r('cut')}>0,"${previous ? 'Partly Cut' : 'Cut In-Progress'}","Uncut"))`;
@@ -180,12 +290,20 @@ function displayFormulas(logTitle, previous = false) {
   return { status, date };
 }
 function detectLayout(rows) {
-  for (const layout of [MASTER, LEGACY])
-    if (layout.headers.slice(0, layout.syncedCut).every((h, i) => value(rows[0]?.values?.[i]) === h))
+  for (const layout of [MASTER, LEGACY, BRANCH])
+    if (
+      layout.headers.slice(0, layout === MASTER ? MASTER.syncedCut : undefined).every((h, i) => {
+        const actual = value(rows[layout.headerRow ?? 0]?.values?.[i]);
+        return actual === h || (layout === MASTER && i === MASTER.thickness && actual === 'Thickness (mm)');
+      })
+    )
       return layout;
   throw new Error('The parts tab has different columns. Restore its header row or use a new spreadsheet.');
 }
 module.exports = {
+  columnName,
+  BRANCH,
+  MAX_TRACKER_ROWS,
   HEADERS,
   LEGACY_HEADERS,
   MASTER,
@@ -196,10 +314,14 @@ module.exports = {
   value,
   sheetKey,
   stockThickness,
+  sheetThickness,
   validThickness,
   checkedPart,
+  grainLabel,
+  grainDirections,
   partRow,
   detectLayout,
   displayFormulas,
   countFormula,
+  branchCutFormula,
 };

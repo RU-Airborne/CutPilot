@@ -283,7 +283,6 @@ main {
 .part-row {
   border-radius: 0;
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
   padding: 8px 12px;
   display: flex;
   gap: 10px;
@@ -292,6 +291,10 @@ main {
   text-align: left;
   width: 100%;
   position: relative;
+}
+.part-row,
+button.part-row:hover {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
 }
 .part-row.selected,
 .part-row.selected:hover:not(:disabled),
@@ -388,28 +391,6 @@ main {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 5px;
-}
-.viewer-toolbar {
-  position: absolute;
-  top: 9px;
-  left: 13px;
-  right: 10px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  z-index: 1;
-  pointer-events: none;
-}
-.viewer-toolbar > * {
-  pointer-events: auto;
-}
-.viewer-toolbar > span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  color: var(--muted);
-  margin-right: auto;
 }
 .segmented {
   display: flex;
@@ -1322,12 +1303,6 @@ main {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
-.viewer-toolbar > span {
-  margin-right: auto;
-}
-.viewer-toolbar {
-  gap: 7px;
-}
 @media (max-width: 1150px) {
   .part-copy {
     grid-template-columns: 1fr;
@@ -1492,49 +1467,6 @@ main {
   margin-top: 5px;
   font-size: 11px;
   color: var(--muted);
-}
-.material-split {
-  width: 580px;
-  max-height: 85vh;
-  overflow: auto;
-}
-.material-split > label {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 12px;
-}
-.occurrence-choices {
-  margin-top: 16px;
-  max-height: 280px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-}
-.occurrence-choices > label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-}
-.occurrence-choices > label:last-child {
-  border-bottom: 0;
-}
-.occurrence-choices span {
-  min-width: 0;
-}
-.occurrence-choices strong {
-  display: block;
-  font-weight: 500;
-}
-.occurrence-choices small {
-  display: block;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 10px;
 }
 .cut-control {
   border-color: var(--border);
@@ -2155,62 +2087,6 @@ main {
 .status.updated,
 .cut-status.updated {
   color: var(--amber);
-}
-.material-merge {
-  width: min(600px, 92vw);
-  max-height: 85vh;
-  overflow: auto;
-}
-.material-merge .dialog-context {
-  margin: -9px 0 18px;
-  overflow-wrap: anywhere;
-}
-.merge-stock {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: 12px;
-}
-.merge-stock .gselect {
-  min-height: 34px;
-}
-.material-groups-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-top: 18px;
-  font-size: 12px;
-}
-.material-groups-table th {
-  text-align: left;
-  color: var(--muted);
-  font-weight: 500;
-  padding: 8px;
-}
-.material-groups-table td {
-  border-top: 1px solid var(--border);
-  padding: 10px 8px;
-}
-.material-groups-table th:nth-last-child(-n + 2),
-.material-groups-table td:nth-last-child(-n + 2) {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.material-groups-table label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.material-groups-table .material-dot {
-  margin-right: 0;
-}
-.merge-result {
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-}
-.merge-result p {
-  margin-top: 7px;
-  line-height: 1.5;
 }
 .readiness-actions .ready-button {
   min-height: 32px;

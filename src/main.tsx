@@ -9,6 +9,7 @@ import './styles/solidlocker/pages.css';
 import './styles/solidlocker/glass.css';
 import './styles/shell.css';
 import './styles/workspace.css';
+import './styles/material-split.css';
 import './styles/sheets.css';
 import './styles/solidlocker/setup.css';
 document.documentElement.dataset.platform = navigator.platform.startsWith('Win')

@@ -76,6 +76,9 @@ export interface Part {
   mesh: Mesh;
 }
 export interface SheetLink {
+  branchKey?: string;
+  assemblyKey?: string;
+  assemblyTitle?: string;
   copiesChecked?: boolean;
   spreadsheetId: string;
   tabTitle?: string;
@@ -91,10 +94,10 @@ export interface CutEvent {
   revision: string;
   delta: number;
   at: string;
+  by?: string;
 }
 export interface RecordedCut extends CutEvent {
   name: string;
-  by?: string;
   material?: string;
 }
 export type SheetPart = Pick<
@@ -104,7 +107,16 @@ export type SheetPart = Pick<
   Partial<
     Pick<
       Part,
-      'spare' | 'stockThickness' | 'cutDate' | 'cadFile' | 'cadUrl' | 'pdfUrl' | 'notes' | 'subsystem'
+      | 'spare'
+      | 'grain'
+      | 'grainAngle'
+      | 'stockThickness'
+      | 'cutDate'
+      | 'cadFile'
+      | 'cadUrl'
+      | 'pdfUrl'
+      | 'notes'
+      | 'subsystem'
     >
   >;
 export interface SheetPartUpdate {
@@ -271,6 +283,7 @@ export interface Bridge {
   forgetProject(id: string): Promise<RecentProject[]>;
   showProjectFolder(): Promise<void>;
   subassemblyCuts(source: GitSource): Promise<import('./production').ChildAssembly[]>;
+  productionSetSheet(source: GitSelection, previous: string | null, id: string | null): Promise<void>;
   productionRead(source: GitSelection): Promise<import('./production').Remote>;
   shareStep(source: GitSource, head: string | null): Promise<{ head?: string; conflict?: boolean }>;
   productionWrite(
@@ -292,6 +305,7 @@ export interface Bridge {
     rows?: TrackerRow[];
     formatted?: boolean;
     publication?: string;
+    assemblyKey?: string;
   }>;
   githubStatus(): Promise<GitHubStatus>;
   checkForUpdate(): Promise<{ current: string; latest: string; newer: boolean; url: string }>;
@@ -322,10 +336,12 @@ export interface Bridge {
   openLink(url: string): Promise<void>;
   exportParts(project: Project, partIds?: string[]): Promise<ExportResult | null>;
   googleStatus(): Promise<GoogleStatus>;
+  googlePrepareTeam(): Promise<boolean>;
   googleConfigure(): Promise<GoogleStatus>;
   googleSignIn(): Promise<GoogleStatus>;
   googleCancelSignIn(): Promise<void>;
   googleSignOut(): Promise<GoogleStatus>;
+  googleFind(id: string, source: GitSelection): Promise<SheetSnapshot | null>;
   googleConnect(url: string, project: Project): Promise<SheetSnapshot>;
   googleCreate(project: Project): Promise<SheetSnapshot>;
   googleSync(link: SheetLink, events: CutEvent[], parts?: SheetPartUpdate[]): Promise<SheetSnapshot>;

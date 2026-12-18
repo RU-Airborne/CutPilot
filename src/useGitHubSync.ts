@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Project, GitHubStatus } from './types';
 import { applyGitSnapshot, needsPreparation, reconcileGitProject, sourceIdentity } from './github';
 import { validateProject } from './model';
-import { applyTaperMode, savedTaperMode } from './taper';
+import { applyDefaultTaperMode } from './taper';
 
 export function useGitHubSync(
   project: Project,
@@ -65,9 +65,7 @@ export function useGitHubSync(
           const prepared = validateProject(await api.githubPrepare(source, snapshot.commit));
           if (sourceIdentity(current.current) !== identity) return;
           setProject((p) =>
-            sourceIdentity(p) === identity
-              ? applyTaperMode(reconcileGitProject(p, prepared), savedTaperMode())
-              : p
+            sourceIdentity(p) === identity ? applyDefaultTaperMode(reconcileGitProject(p, prepared)) : p
           );
         }
       } catch (e) {

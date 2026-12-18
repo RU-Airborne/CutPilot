@@ -36,3 +36,15 @@ export function groupAncestors(root: PartGroup, id: string): string[] {
   }
   return [];
 }
+
+/** Match the list render order, skipping descendants of collapsed folders. */
+export function visibleGroupParts(tree: PartGroup, collapsed: ReadonlySet<string>) {
+  const ordered: Part[] = [];
+  function visit(group: PartGroup) {
+    if (collapsed.has(group.key)) return;
+    group.groups.forEach(visit);
+    ordered.push(...group.parts);
+  }
+  visit(tree);
+  return ordered;
+}

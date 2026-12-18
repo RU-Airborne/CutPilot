@@ -5,6 +5,7 @@ const {
   spreadsheetId,
   cell,
   sheetKey,
+  BRANCH,
   MASTER,
   LEGACY,
   HEADERS,
@@ -20,6 +21,8 @@ const project = () => ({
       revision: 'A',
       material: 'Balsa',
       thickness: 3,
+      grain: 'parallel',
+      grainAngle: 0,
       quantity: 1,
       cut: 0,
       included: true,
@@ -509,7 +512,7 @@ test('each part keeps its own stock thickness through upload and readback', asyn
   );
   assert.equal(result.rows[0].reviewed, false);
   fake.parts()[1].values[MASTER.thickness] = cell('1/8');
-  await assert.rejects(sheets.read(snapshot.link), /positive number in mm/);
+  await assert.rejects(sheets.read(snapshot.link), /positive number in inches/);
 });
 
 test('the master format retains the sample columns, spare targets and CAD hyperlinks', async () => {
@@ -653,7 +656,10 @@ test('a set change writes only Required, leaving both pieces cut intact across a
   fake.failAfterAppend = true;
   await assert.rejects(sheets.sync(link, [], 'maker', [update]), /Response lost/);
   const edits = fake.posts.at(-1).requests.filter((r) => r.updateCells);
-  assert.deepEqual(edits.map((r) => r.updateCells.start.columnIndex), [10]);
+  assert.deepEqual(
+    edits.map((r) => r.updateCells.start.columnIndex),
+    [10]
+  );
   assert.equal(fake.parts()[1].values[MASTER.required].userEnteredValue.numberValue, 2);
   const retry = await sheets.sync(link, [], 'maker', [update]);
   assert.deepEqual(retry.acknowledgedParts, [update.id]);
@@ -718,7 +724,7 @@ test('one repository workbook isolates assemblies, branches and configurations e
     },
   };
   const first = await sheets.create(wing);
-  assert.equal(fake.posts[0].properties.title, 'Team/Plane — CutPilot');
+  assert.equal(fake.posts[0].properties.title, 'Team/Plane — Progress Tracker');
   assert.doesNotMatch(fake.sheets[0].properties.title, /Default/);
   assert.equal(fake.sheets[1].properties.hidden, true);
   await sheets.sync(first.link, [event('wing-event-00000001', 2)], 'user@example.org');
@@ -730,12 +736,14 @@ test('one repository workbook isolates assemblies, branches and configurations e
     const other = { ...wing, gitSource: { ...wing.gitSource, ...change } };
     const next = await sheets.connect(first.link.url, other);
     assert.equal(next.rows[0].cut, 0);
-    assert.notEqual(next.link.logSheetId, first.link.logSheetId);
+    assert.equal(next.link.logSheetId === first.link.logSheetId, !change.branch);
+    assert.equal(next.link.partSheetId === first.link.partSheetId, !change.branch);
+    assert.notEqual(next.link.assemblyKey, first.link.assemblyKey);
     assert.equal((await sheets.connect(ID, other)).link.partSheetId, next.link.partSheetId);
   }
   fake.sheets[0].properties.title = 'Wing';
   assert.equal((await sheets.connect(ID, wing)).rows[0].cut, 2);
-  assert.equal(fake.sheets.length, 8);
+  assert.equal(fake.sheets.length, 4);
 });
 test('renames a tracker row without overwriting stock or replaying a stale label', async () => {
   const p = project(),
@@ -828,10 +836,10 @@ test('team join, watch and publishing use the same formatted tab with an intact 
     configuration: 'Default',
   };
   const original = await sheets.connect(ID, p);
-  const cells = fake.sheets[1].data[0].rowData[1].values;
+  const cells = fake.sheets[1].data[0].rowData[5].values;
   p.teamBase = {};
-  cells[MASTER.cut] = cell(3);
-  cells[MASTER.notes] = cell('keep');
+  cells[BRANCH.cut] = cell(3);
+  cells[BRANCH.notes] = cell('keep');
   const before = fake.posts.length;
   const preview = await sheets.report(ID, p, true);
   assert.equal(preview.rows[0].cut, 3);
@@ -854,4 +862,328 @@ test('team join, watch and publishing use the same formatted tab with an intact 
   await sheets.report(ID, p, 'ensure');
   assert.equal(fake.sheets.length, 5);
   assert.equal(fake.sheets[4].properties.hidden, true);
+});
+
+const ca27 = (assembly) => ({
+  ...project(),
+  gitSource: {
+    repository: 'RU-Airborne/Aerostructures_CA27',
+    branch: 'Prototype-1',
+    assembly,
+    configuration: 'Default',
+  },
+  teamBase: {},
+});
+
+test('CA27 freezes only the Name column and gives each part its own date', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request);
+  const wing = ca27('Wings/Wing_Assembly.SLDASM');
+  wing.parts[0].cadFile = 'Wing_Ribs.SLDPRT';
+  wing.parts.push({ ...wing.parts[0], name: 'Second rib', id: 'rib_02' });
+  const { link } = await sheets.create(wing);
+  const tab = fake.sheets[0],
+    rows = tab.data[0].rowData;
+  assert.equal(link.tabTitle, 'Prototype-1');
+  assert.equal(tab.properties.gridProperties.frozenRowCount, 4);
+  assert.equal(rows[0].values[0].userEnteredValue.stringValue, 'Progress Tracker');
+  assert.match(rows[1].values[2].userEnteredValue.stringValue, /Required, Spare, Pieces cut/);
+  assert.equal(rows[3].values[BRANCH.cut].note, undefined);
+  assert.equal(rows[3].values[BRANCH.notes].userEnteredValue.stringValue, 'Comments');
+  assert.equal(rows[3].values[0].userEnteredFormat.textFormat.fontFamily, 'EB Garamond');
+  assert.equal(rows[4].values[0].userEnteredValue.stringValue, 'Wing Assembly');
+  assert.equal(tab.properties.gridProperties.frozenColumnCount, 1);
+  assert.match(rows[0].values[2].userEnteredValue.stringValue, /Use CutPilot/);
+  assert.deepEqual(
+    rows[3].values.slice(0, 16).map((c) => c.userEnteredValue.stringValue),
+    [
+      'Name',
+      'Laser Cut Ready',
+      'Required',
+      'Spare',
+      'Pieces cut',
+      'Cut?',
+      'Material',
+      'Thickness (in)',
+      'Grain Direction',
+      'Angle (°)',
+      'Date',
+      'Review Comments',
+      'Laser Operator(s)',
+      'Date Cut',
+      'Comments',
+      'Revision',
+    ]
+  );
+  assert.equal(rows[5].values[BRANCH.name].userEnteredValue.stringValue, 'Rib 1');
+  assert.equal(rows[6].values[BRANCH.name].userEnteredValue.stringValue, 'Second rib');
+  for (const i of [2, 3, 4]) assert.equal(rows[5].values[i].dataValidation.condition.type, 'ONE_OF_RANGE');
+  for (const i of [5, 1]) assert.equal(rows[5].values[i].dataValidation.condition.type, 'BOOLEAN');
+  const choices = rows[5].values.slice(BRANCH.choices, BRANCH.syncedMaterial);
+  assert.deepEqual(
+    choices.map((choice) => choice.userEnteredValue.formulaValue),
+    [
+      '=MIN(100000-D6,C6+1)',
+      '=C6',
+      '=MAX(1,C6-1)',
+      '=MIN(100000-C6,D6+1)',
+      '=D6',
+      '=MAX(0,D6-1)',
+      '=MIN(100000,E6+1)',
+      '=E6',
+      '=MAX(0,E6-1)',
+    ]
+  );
+  assert.equal(
+    rows[6].values[BRANCH.material].dataValidation.condition.values[0].userEnteredValue,
+    '=$AK$1:$AK'
+  );
+  assert.equal(
+    rows[5].values[BRANCH.status].userEnteredValue.formulaValue,
+    '=INDIRECT("E"&ROW())=INDIRECT("C"&ROW())+INDIRECT("D"&ROW())'
+  );
+  assert.match(rows[5].values[BRANCH.key].userEnteredValue.formulaValue, /INDIRECT\("X"/);
+  const merges = fake.posts[1].requests.filter((r) => r.mergeCells).map((r) => r.mergeCells.range);
+  assert(merges.every((r) => r.startColumnIndex >= 1 || r.endColumnIndex <= 1));
+  assert(!merges.some((r) => r.startRowIndex >= 5));
+  for (const i of [5, 6]) assert(rows[i].values[BRANCH.added].userEnteredValue.numberValue > 0);
+});
+
+test('opening a repository discovers the correct branch and assembly without writing to Sheets', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request);
+  const wing = ca27('Wings/Wing_Assembly.SLDASM'),
+    tail = ca27('Horizontal Tail/Horizontal_Tail_Assembly.SLDASM');
+  const first = await sheets.create(wing);
+  const count = fake.posts.length;
+  assert.deepEqual((await sheets.find(ID, wing.gitSource)).link, first.link);
+  assert.equal(await sheets.find(ID, tail.gitSource), null);
+  assert.equal(await sheets.find(ID, { ...wing.gitSource, branch: 'other' }), null);
+  assert.equal(await sheets.find(ID, { ...wing.gitSource, repository: 'other/project' }), null);
+  assert.equal(fake.posts.length, count);
+});
+
+test('Wing and Horizontal Tail share a branch while typed counts, edits, new revisions and publications stay independent', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request);
+  const wing = ca27('Wings/Wing_Assembly.SLDASM'),
+    tail = ca27('Horizontal Tail/Horizontal_Tail_Assembly.SLDASM');
+  const a = await sheets.create(wing);
+  await sheets.report(ID, tail, 'ensure');
+  const b = await sheets.connect(ID, tail);
+  const rows = fake.sheets[0].data[0].rowData;
+  assert.equal(rows.length, 8);
+  rows[5].values[BRANCH.cut] = cell(2);
+  rows[7].values[BRANCH.cut] = cell(3);
+  rows[7].values[BRANCH.reviewNotes] = cell('Review only');
+  const edit = {
+    id: 'tail-update-000001',
+    commentId: 'tail-comment-00001',
+    quantityId: 'tail-quantity-0001',
+    allowCreate: false,
+    publishReview: true,
+    part: { ...tail.parts[0], quantity: 4, reviewed: false, notes: 'Tail only' },
+  };
+  const update = await sheets.sync(b.link, [event('tail-cut-0000000001')], 'tester', [edit]);
+  assert.equal(update.rows[0].cut, 4);
+  assert.equal(update.rows[0].quantity, 4);
+  assert.equal(update.rows[0].reviewed, false);
+  const checked = await sheets.sync(a.link, [], 'tester');
+  assert.equal(checked.rows[0].cut, 2);
+  assert.equal(checked.rows[0].notes, '');
+  assert.equal(checked.rows[0].reviewed, true);
+  await assert.rejects(sheets.upload(a.link, tail), /Relink/);
+  const w = await sheets.report(ID, wing);
+  const t = await sheets.report(ID, tail);
+  assert.notEqual(w.publication, t.publication);
+  assert.equal((await sheets.report(ID, wing, 'watch')).publication, w.publication);
+  assert.equal((await sheets.report(ID, tail, 'watch')).publication, t.publication);
+  assert.equal(rows[7].values[BRANCH.reviewNotes].userEnteredValue.stringValue, 'Review only');
+  wing.parts[0].revision = 'B';
+  await sheets.upload(a.link, wing);
+  assert.equal((await sheets.connect(ID, wing)).rows.length, 2);
+  assert.equal((await sheets.connect(ID, tail)).rows.length, 1);
+  assert.equal(fake.sheets.length, 2);
+});
+
+test('branch sheet remembers the operator, converts inch edits and never credits a publisher', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = ca27('Wing.SLDASM');
+  Object.assign(p.parts[0], { cut: 1, stockThickness: 3.175 });
+  p.cutEvents = [
+    { ...event('original-cut-0001'), by: 'member' },
+    { ...event('other-cut-0000001'), revision: 'old', by: 'other' },
+  ];
+  const { link } = await sheets.create(p);
+  const row = fake.sheets[0].data[0].rowData[5].values;
+  assert.equal(row[BRANCH.baselineOperators].userEnteredValue.stringValue, '@member');
+  assert.equal(row[BRANCH.thickness].userEnteredValue.numberValue, 0.125);
+  row[BRANCH.thickness] = cell(0.25);
+  const result = await sheets.sync(
+    link,
+    [{ ...event('another-cut-000001'), by: '@another' }, event('email-cut-0000001')],
+    'a@example.org'
+  );
+  assert.equal(result.rows[0].stockThickness, 6.35);
+  assert.deepEqual(
+    result.cuts.map((e) => e.by),
+    ['@another', 'a@example.org']
+  );
+  const edit = { id: 'review-update-0001', allowCreate: false, publishReview: true, part: p.parts[0] };
+  await sheets.sync(link, [], '@reviewer', [edit]);
+  assert.equal(row[BRANCH.thickness].userEnteredValue.numberValue, 0.125);
+});
+test('previous master sheets keep millimetres for reads, uploads and new rows', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = project();
+  const { link } = await sheets.create(p);
+  fake.parts()[0].values[MASTER.thickness] = cell('Thickness (mm)');
+  fake.parts()[1].values[MASTER.thickness] = cell(3.175);
+  assert.equal((await sheets.sync(link, [], '')).rows[0].stockThickness, 3.175);
+  p.parts.push({ ...p.parts[0], id: 'other', stockThickness: 6.35 });
+  await sheets.upload(link, p);
+  assert.equal(fake.parts()[1].values[MASTER.thickness].userEnteredValue.numberValue, 3);
+  assert.equal(fake.parts()[2].values[MASTER.thickness].userEnteredValue.numberValue, 6.35);
+});
+
+test('material choices cover both assemblies and a dropdown change clears readiness', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    wing = ca27('Wing.SLDASM'),
+    tail = ca27('Tail.SLDASM');
+  wing.materialChoices = ['Maple', 'maple'];
+  Object.assign(wing.parts[0], { grain: 'parallel', grainAngle: 22.5 });
+  const a = await sheets.create(wing);
+  const b = await sheets.connect(ID, tail);
+  const rows = fake.sheets[0].data[0].rowData,
+    row = rows[5].values;
+  assert.equal(row[BRANCH.grain].userEnteredValue.stringValue, 'Parallel');
+  assert.equal(row[BRANCH.grainAngle].userEnteredValue.numberValue, 22.5);
+  assert.equal(row[BRANCH.material].dataValidation.strict, true);
+  assert.equal(rows[7].values[BRANCH.material].dataValidation.condition.type, 'ONE_OF_RANGE');
+  assert.equal(rows[4].values[BRANCH.catalog].userEnteredValue.stringValue, 'Maple');
+  const edit = {
+    id: 'material-update-001',
+    publishReview: true,
+    allowCreate: false,
+    part: { ...wing.parts[0], reviewed: false, material: 'Spruce', grain: 'perpendicular', grainAngle: -45 },
+  };
+  await sheets.sync(a.link, [], '@pilot', [edit]);
+  assert.equal(row[BRANCH.grain].userEnteredValue.stringValue, 'Perpendicular');
+  assert.equal(row[BRANCH.grainAngle].userEnteredValue.numberValue, -45);
+  assert.equal(row[BRANCH.material].userEnteredValue.stringValue, 'Spruce');
+  assert.equal(row[BRANCH.catalog].userEnteredValue.stringValue, 'Spruce');
+  rows[7].values[BRANCH.material] = cell('Spruce');
+  const changed = await sheets.sync(b.link, [], '');
+  assert.equal(changed.rows[0].reviewed, false);
+  assert.equal(changed.rows[0].material, 'Spruce');
+  assert.equal(rows[7].values[BRANCH.reviewed].userEnteredValue.boolValue, false);
+  const prior = fake.posts.length;
+  await sheets.sync(b.link, [], '');
+  assert.equal(fake.posts.length, prior);
+});
+
+test('checking Cut? fills the shortfall once, preserves extra cuts and restores both formulas', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = ca27('Wing.SLDASM');
+  Object.assign(p.parts[0], { quantity: 3, spare: 2, cut: 1 });
+  const { link } = await sheets.create(p);
+  const row = fake.sheets[0].data[0].rowData[5].values;
+  const formulas = () => [BRANCH.cut, BRANCH.status].map((c) => row[c].userEnteredValue.formulaValue);
+  const original = formulas();
+  assert.match(original[0], /ISFORMULA/);
+  assert.equal(row[BRANCH.syncedCut].userEnteredValue.numberValue, 1);
+  row[BRANCH.status] = cell(true);
+  fake.failAfterAppend = true;
+  await assert.rejects(sheets.sync(link, [], '@syncer'), /Response lost/);
+  const completed = await sheets.sync(link, [], '@syncer');
+  assert.equal(completed.rows[0].cut, 5);
+  assert.deepEqual(
+    completed.cuts.map((e) => [e.delta, e.by]),
+    [[4, 'Google Sheets']]
+  );
+  assert.deepEqual(formulas(), original);
+  assert.equal(row[BRANCH.syncedCut].userEnteredValue.numberValue, 5);
+  row[BRANCH.status] = cell(false);
+  assert.equal((await sheets.sync(link, [], '')).rows[0].cut, 5);
+  assert.deepEqual(formulas(), original);
+  row[BRANCH.cut] = cell(7);
+  assert.equal((await sheets.sync(link, [], '')).rows[0].cut, 7);
+  assert.deepEqual(formulas(), original);
+  row[BRANCH.status] = cell(true);
+  assert.equal((await sheets.sync(link, [], '')).rows[0].cut, 7);
+  assert.deepEqual(formulas(), original);
+  row[BRANCH.status] = { userEnteredValue: { formulaValue: '=TRUE' } };
+  await assert.rejects(sheets.sync(link, [], ''), /computed tracker formula/);
+});
+
+test('a checked branch row upgrades a numeric count and supports later app cuts', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = ca27('Tail.SLDASM');
+  p.parts[0].quantity = 4;
+  const { link } = await sheets.create(p);
+  const row = fake.sheets[0].data[0].rowData[5].values;
+  row[BRANCH.cut] = cell(2);
+  row[BRANCH.status] = cell(true);
+  assert.equal((await sheets.sync(link, [], '')).rows[0].cut, 4);
+  const result = await sheets.sync(link, [event('extra-after-check-001')], '@operator');
+  assert.equal(result.rows[0].cut, 5);
+  assert.equal(row[BRANCH.syncedCut].userEnteredValue.numberValue, 5);
+  assert.match(row[BRANCH.cut].userEnteredValue.formulaValue, /ISFORMULA/);
+  assert.deepEqual(
+    result.cuts.map((e) => e.delta),
+    [4, 1]
+  );
+});
+
+test('branch grain uses a strict three-choice list and changing it clears readiness on sync', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = ca27('Wing.SLDASM');
+  Object.assign(p.parts[0], { grain: 'parallel', grainAngle: 20, reviewed: true });
+  const { link } = await sheets.create(p);
+  const row = fake.sheets[0].data[0].rowData[5].values;
+  const rule = row[BRANCH.grain].dataValidation;
+  assert(rule.strict && rule.showCustomUi);
+  assert.equal(rule.condition.type, 'ONE_OF_LIST');
+  assert.deepEqual(
+    rule.condition.values.map((c) => c.userEnteredValue),
+    ['Parallel', 'Perpendicular', 'Free']
+  );
+  for (const label of ['Perpendicular', 'Free', 'Parallel']) {
+    row[BRANCH.grain] = cell(label);
+    const result = await sheets.sync(link, [], '');
+    assert.equal(result.rows[0].grain, label.toLowerCase());
+    assert.equal(result.rows[0].reviewed, false);
+    assert.equal(row[BRANCH.reviewed].userEnteredValue.boolValue, false);
+    assert.equal(row[BRANCH.syncedGrain].userEnteredValue.stringValue, label);
+    assert.equal(row[BRANCH.grainAngle].userEnteredValue.numberValue, 20);
+    assert.equal((await sheets.report(ID, p, 'watch')).rows[0].grain, label.toLowerCase());
+  }
+  for (const bad of ['', 'Diagonal']) {
+    row[BRANCH.grain] = cell(bad);
+    await assert.rejects(sheets.sync(link, [], ''), /Parallel, Perpendicular or Free/);
+  }
+});
+test('adding the grain list to an existing tracker keeps its stock catalog and reviewed parts', async () => {
+  const fake = new FakeSheets(),
+    sheets = new GoogleSheets(fake.request),
+    p = ca27('Tail.SLDASM');
+  const { link } = await sheets.create(p);
+  const tab = fake.sheets[0],
+    rows = tab.data[0].rowData;
+  tab.properties.gridProperties.columnCount = BRANCH.catalog + 1;
+  for (const row of rows) row.values.length = Math.min(row.values.length, BRANCH.catalog + 1);
+  const before = rows[0].values[BRANCH.catalog].userEnteredValue.stringValue;
+  assert.equal((await sheets.sync(link, [], '')).rows[0].reviewed, true);
+  assert.equal(tab.properties.gridProperties.columnCount, BRANCH.syncedGrain + 1);
+  assert.equal(rows[0].values[BRANCH.catalog].userEnteredValue.stringValue, before);
+  assert.equal(rows[5].values[BRANCH.syncedGrain].userEnteredValue.stringValue, 'Parallel');
+  assert(
+    fake.posts.at(-1).requests.some((r) => r.setDataValidation?.range.startColumnIndex === BRANCH.grain)
+  );
 });

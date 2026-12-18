@@ -16,21 +16,20 @@ import type {
   GitSelection,
   Part,
   Project,
-  SheetSnapshot,
   TaperMode,
   RecentProject,
+  PreparationStatus,
 } from './types';
-import { applyTaperMode, savedTaperMode } from './taper';
+import { applyDefaultTaperMode, applyTaperMode, savedTaperMode, teamTaperMode } from './taper';
 import Settings from './components/Settings';
 import Tracker from './components/Tracker';
-import { setCutCount, applySheetSnapshot, queueTrackerChanges } from './sheets';
+import { setCutCount, queueTrackerChanges } from './sheets';
 import { useSheetSync } from './useSheetSync';
 import { savedTheme, useTheme } from './theme';
 import { ThemeChoiceDialog } from './components/ThemeChoiceDialog';
 import AssemblyCopies from './components/AssemblyCopies';
 import { applySpareAmount, savedSpareAmount, splitMaterial } from './quantities';
 import PreparationProgress from './components/PreparationProgress';
-import type { PreparationStatus } from './types';
 import GitHubDialog from './components/GitHubDialog';
 import CutHistory from './components/CutHistory';
 import { useProjectBranches } from './useProjectBranches';
@@ -63,16 +62,27 @@ export default function App() {
   useEffect(() => window.cutpilot?.onPreparationProgress?.(setPreparation), []);
   const [taper, setTaper] = useState<TaperMode>(savedTaperMode);
   function changeTaper(mode: TaperMode) {
-    localStorage.setItem('cutpilot-taper-mode', mode);
-    setTaper(mode);
+    if (teamTaperMode(project) === undefined) {
+      localStorage.setItem('cutpilot-taper-mode', mode);
+      setTaper(mode);
+    }
     setProject((p) => queueTrackerChanges(p, applyTaperMode(p, mode)));
     if (mode !== 'side' && project.parts.some((p) => p.profile?.method === 'side-view' && !p.profileOptions))
       setNotice(
         'Reimport the STEP assembly to choose a different profile for parts saved with an older version.'
       );
   }
+  const [navigationHost, setNavigationHost] = useState<HTMLDivElement | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
+  const [hideExcluded, setHideExcluded] = useState(
+    () => localStorage.getItem('cutpilot-hide-excluded') === 'true'
+  );
+  useEffect(() => {
+    localStorage.setItem('cutpilot-hide-excluded', String(hideExcluded));
+  }, [hideExcluded]);
   function choosePart(id: string) {
+    // Reveal an excluded part in the same render as the camera focus request.
+    if (hideExcluded && project.parts.some((p) => p.id === id && !p.included)) setHideExcluded(false);
     setSelected(id);
     setFocusRequest((value) => value + 1);
   }
@@ -86,10 +96,20 @@ export default function App() {
     localStorage.setItem('cutpilot-spare-amount', String(amount));
     setProject((p) => applySpareAmount(p, amount));
   }
-  function split(ids: string[], material: string) {
+  const [materialRequest, setMaterialRequest] = useState(0);
+  function split(ids: string[], material: string, original?: string) {
     try {
       const id = crypto.randomUUID();
-      setProject(splitMaterial(project, selected, ids, material, id));
+      const base =
+        original && part && !part.material.trim()
+          ? {
+              ...project,
+              parts: project.parts.map((p) => (p === part ? updatePart(p, { material: original }) : p)),
+            }
+          : project;
+      const result = splitMaterial(base, selected, ids, material, id);
+      setProject(queueTrackerChanges(project, result, selected));
+      setMaterialRequest((v) => v + 1);
       choosePart(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -99,6 +119,7 @@ export default function App() {
     try {
       const id = crypto.randomUUID();
       setProject(mergeMaterialGroups(project, ids, keepId, id));
+      setMaterialRequest((v) => v + 1);
       choosePart(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -122,12 +143,12 @@ export default function App() {
     login: '',
     canPrepare: false,
   });
+  const [teamSetupFor, setTeamSetupFor] = useState<GitHubStatus>();
   const [githubOpen, setGitHubOpen] = useState(false),
     [historyScope, setHistoryScope] = useState<{ partId?: string } | null>(null);
   const branches = useProjectBranches(project.gitSource, githubAccount.signedIn, effectiveTheme);
   const githubSync = useGitHubSync(project, setProject, loaded, githubAccount, !!busy || githubOpen);
-  const [sheetDraft, setSheetDraft] = useState<{ identity: string; url: string }>();
-  const sheetSync = useSheetSync(project, setProject, loaded);
+  const sheetSync = useSheetSync(project, setProject, loaded && account.signedIn);
   useEffect(() => {
     window.cutpilot
       ?.recentProjects()
@@ -149,11 +170,29 @@ export default function App() {
       .catch((e) => setError(e.message));
   }, []);
   useEffect(() => {
+    if (!githubAccount.signedIn) {
+      setTeamSetupFor(undefined);
+      return;
+    }
+    let active = true;
+    window.cutpilot?.googlePrepareTeam().then(
+      (loaded) => {
+        if (active) setTeamSetupFor(loaded ? githubAccount : undefined);
+      },
+      () => {
+        if (active) setTeamSetupFor(undefined);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [githubAccount, account]);
+  useEffect(() => {
     (async () => {
       const p = (await window.cutpilot?.startupProject()) || (await loadWorkspace());
       if (p && !p.demo) {
         const next = validateProject(p),
-          restored = applyTaperMode(window.cutpilot ? await prepareSaved(next) : next, savedTaperMode());
+          restored = applyDefaultTaperMode(window.cutpilot ? await prepareSaved(next) : next);
         if (window.cutpilot) await remember(restored);
         setProject(restored);
       }
@@ -198,19 +237,11 @@ export default function App() {
           })
     );
   }
+  const cutOperator = githubAccount.login ? '@' + githubAccount.login : account.email || undefined;
   function recordCut(target: Part, count: number) {
     setProject((p) => {
       const current = p.parts.find((v) => v.id === target.id && v.revision === target.revision);
-      return current?.included
-        ? setCutCount(
-            p,
-            current.id,
-            count,
-            undefined,
-            undefined,
-            (p.teamBase ? githubAccount.login : account.email || githubAccount.login) || undefined
-          )
-        : p;
+      return current?.included ? setCutCount(p, current.id, count, undefined, undefined, cutOperator) : p;
     });
   }
   function resolveCuts(target: Part, reuse: boolean) {
@@ -224,14 +255,7 @@ export default function App() {
       if (!reuse || current.cut) return resolved;
       // Both operators accepting the same batch must credit it only once.
       const eventId = 'reuse-' + current.id.slice(0, 48) + '-' + current.revision.slice(0, 64);
-      return setCutCount(
-        resolved,
-        current.id,
-        current.previousCut.cut,
-        eventId,
-        undefined,
-        (p.teamBase ? githubAccount.login : account.email || githubAccount.login) || undefined
-      );
+      return setCutCount(resolved, current.id, current.previousCut.cut, eventId, undefined, cutOperator);
     });
   }
   function saveComment(target: Part, notes: string) {
@@ -285,7 +309,7 @@ export default function App() {
       const raw = await load(previous);
       if (!raw) return;
       const p = imported ? validateProject(raw) : await prepareSaved(validateProject(raw));
-      const next = applyTaperMode(imported ? applySpareAmount(p, savedSpareAmount()) : p, savedTaperMode());
+      const next = applyDefaultTaperMode(imported ? applySpareAmount(p, savedSpareAmount()) : p);
       await remember(next);
       setProject(next);
       setLoaded(true);
@@ -384,9 +408,6 @@ export default function App() {
           `Exported ${result.files} ${result.files === 1 ? 'PDF' : 'PDFs'} to ${result.file || result.directory}.`
         );
     });
-  }
-  function sheetSnapshot(snapshot: SheetSnapshot, metadata = false) {
-    setProject((p) => applySheetSnapshot(p, snapshot, metadata));
   }
   async function googleSignIn() {
     await action('Waiting for Google sign-in…', async () => setAccount(await bridge().googleSignIn()));
@@ -509,6 +530,11 @@ export default function App() {
     else if (command === 'save') void save(false);
     else if (command === 'save-as') void save(true);
     else if (command === 'bom') void bom();
+    else if (command === 'export-tracker' && project.parts.length)
+      void action('Exporting tracker…', async () => {
+        const filename = await bridge().exportTracker(project);
+        if (filename) setNotice(`Tracker saved: ${filename}`);
+      });
     else if (command === 'export') setTab('export');
     else if (command === 'tracker') setTab('tracker');
     else if (command === 'settings') setTab('settings');
@@ -550,10 +576,15 @@ export default function App() {
   const viewer = (
     <Viewer
       modelName={modelName}
+      navigationRef={setNavigationHost}
+      hideExcluded={hideExcluded}
+      onHideExcludedChange={setHideExcluded}
       parts={project.parts}
       selected={selected}
       onSelect={choosePart}
       theme={effectiveTheme}
+      defaultMode={tracking ? 'progress' : tab === 'parts' ? 'materials' : undefined}
+      materialRequest={materialRequest}
       focusRequest={focusRequest}
     >
       {waitingForCad && !project.parts.length ? (
@@ -597,6 +628,8 @@ export default function App() {
       onChange={setProject}
       selected={selected}
       onSelect={choosePart}
+      navigationHost={hasProject ? navigationHost : null}
+      navigationEnabled={!busy && !githubOpen}
       onReview={(id) => {
         choosePart(id);
         setTab('parts');
@@ -605,19 +638,6 @@ export default function App() {
       onComment={saveComment}
       run={action}
       onNotice={setNotice}
-      account={account}
-      githubSignedIn={githubAccount.signedIn}
-      onAccount={setAccount}
-      onSnapshot={sheetSnapshot}
-      onSheetDraft={(url) => setSheetDraft({ identity: sourceIdentity(project), url })}
-      {...sheetSync}
-      onDisconnect={() =>
-        setProject((p) => ({
-          ...p,
-          teamSheetId: p.googleSheet?.spreadsheetId || p.teamSheetId,
-          googleSheet: undefined,
-        }))
-      }
     />
   );
   return (
@@ -655,16 +675,23 @@ export default function App() {
             onBom={() => void bom()}
             onShowFolder={() => void bridge().showProjectFolder()}
           >
-            {loaded && project.gitSource && (
+            {loaded && hasProject && (
               <TeamTracking
-                key={sourceIdentity(project)}
+                key={sourceIdentity(project) || JSON.stringify([project.source, project.importedAt])}
                 beforeSwitch={beforeSwitch}
                 prepareStep={githubAccount.canPrepare ? githubSync.prepareStep : undefined}
-                draft={sheetDraft?.identity === sourceIdentity(project) ? sheetDraft.url : undefined}
+                checkingCad={githubSync.checking}
                 project={project}
                 setProject={setProject}
                 signedIn={githubAccount.signedIn}
-                googleSignedIn={account.signedIn}
+                sheets={{
+                  ...sheetSync,
+                  account,
+                  onAccount: setAccount,
+                  teamSetupLoaded: teamSetupFor === githubAccount,
+                  run: action,
+                  onNotice: setNotice,
+                }}
                 paused={!!busy || githubOpen || githubSync.preparing || sheetSync.syncing}
                 signIn={() => showGitHub(undefined, true)}
               />
@@ -753,6 +780,8 @@ export default function App() {
                     selected={selected}
                     onSelect={choosePart}
                     waitingForCad={waitingForCad}
+                    navigationHost={tab === 'parts' ? navigationHost : null}
+                    navigationEnabled={!busy && !githubOpen}
                   />
                   <InspectorSlot>
                     {part && (
@@ -769,6 +798,8 @@ export default function App() {
                         materials={project.parts.map((p) => p.material)}
                         onPatch={patch}
                         onTrack={() => setTab('tracker')}
+                        parts={project.parts}
+                        copies={project.assemblyCopies}
                         onSplit={split}
                         onExport={() => exportFiles([part.id])}
                         busy={!!busy || blockExport}
@@ -819,6 +850,7 @@ export default function App() {
                   onGoogleSignOut={googleSignOut}
                   onGoogleHelp={(url) => void action('Opening Google setup…', () => bridge().openLink(url))}
                   github={githubAccount}
+                  teamSetupLoaded={teamSetupFor === githubAccount}
                   project={project}
                   onGitHubSignIn={() => showGitHub(undefined, true)}
                   onGitHubSignOut={() =>

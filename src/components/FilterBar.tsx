@@ -4,7 +4,7 @@ export function FilterBar<T extends string>({
   onChange,
   ariaLabel,
 }: {
-  value: T;
+  value: T | null;
   options: { value: T; label: string; title?: string }[];
   onChange: (value: T) => void;
   ariaLabel: string;

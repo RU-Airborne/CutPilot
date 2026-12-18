@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest';
 import { applySheetSnapshot, queueTrackerChanges, setCutCount, sheetPartKey } from './sheets';
 import { validateProject } from './model';
-import { setAssemblyCopies } from './quantities';
+import { setAssemblyCopies, splitMaterial } from './quantities';
 import demo from './demo.json';
 import type { Project, SheetSnapshot } from './types';
 function fresh() {
@@ -245,4 +245,96 @@ it('syncs part labels in both directions and keeps newer pending names', () => {
   });
   expect(validateProject(two).pendingPartUpdates![0].nameId).toBeTruthy();
   expect(rename({ ...p, googleSheet: undefined }, 'Local').pendingPartUpdates).toBeUndefined();
+});
+
+it('keeps the operator with an offline cut until the next sync', () => {
+  const p = fresh();
+  const next = setCutCount(p, p.parts[0].id, 2, 'operator-cut-00001', undefined, '@wing-operator');
+  const reopened = validateProject(JSON.parse(JSON.stringify(next)));
+  expect(reopened.pendingCuts?.[0].by).toBe('@wing-operator');
+  expect(reopened.cutEvents?.at(-1)?.by).toBe('@wing-operator');
+});
+
+it('publishes material and grain edits on unreviewed branch parts and accepts later dropdown changes', () => {
+  const p = fresh(),
+    part = p.parts[0];
+  p.googleSheet!.assemblyKey = 'wing';
+  part.reviewed = false;
+  const next = queueTrackerChanges(p, {
+    ...p,
+    parts: [{ ...part, material: 'Maple', grain: 'parallel', grainAngle: 30 }],
+  });
+  const edit = next.pendingPartUpdates![0];
+  expect(edit).toMatchObject({
+    publishReview: true,
+    part: { material: 'Maple', grain: 'parallel', grainAngle: 30 },
+  });
+  const reply: SheetSnapshot = {
+    link: p.googleSheet!,
+    rows: [
+      {
+        partId: part.id,
+        revision: part.revision,
+        name: part.name,
+        material: 'Plywood',
+        cut: 0,
+        reviewed: false,
+      },
+    ],
+    acknowledged: [],
+    syncedAt: new Date().toISOString(),
+  };
+  expect(applySheetSnapshot(next, reply).parts[0].material).toBe('Maple');
+  expect(applySheetSnapshot(next, { ...reply, acknowledgedParts: [edit.id] }).parts[0].material).toBe(
+    'Plywood'
+  );
+});
+
+it('queues a split as one Required change and a separate uncut row, preserving the source cut and local file', () => {
+  const p = fresh(),
+    part = p.parts[0];
+  p.googleSheet!.assemblyKey = 'wing';
+  Object.assign(part, {
+    material: 'Balsa',
+    quantity: 3,
+    cut: 1,
+    pdfUrl: 'https://example.com/rib.pdf',
+    instances: [0, 1, 2].map((i) => ({ id: String(i), assemblyPath: 'Wing/Rib', mesh: part.mesh })),
+  });
+  const split = queueTrackerChanges(p, splitMaterial(p, part.id, ['1'], 'Plywood', 'ply'), part.id);
+  expect(split.pendingPartUpdates).toMatchObject([
+    { allowCreate: false, quantityId: expect.any(String), part: { id: part.id, quantity: 2, cut: 1 } },
+    { allowCreate: true, part: { id: 'ply', quantity: 1, cut: 0, material: 'Plywood', reviewed: false } },
+  ]);
+  expect(split.parts[0].pdfUrl).toBe(part.pdfUrl);
+  expect(split.parts[1].pdfUrl).toBeUndefined();
+});
+
+it('syncs sheet grain choices without overwriting a pending local review or the reference angle', () => {
+  const p = fresh(),
+    part = p.parts[0];
+  p.googleSheet!.assemblyKey = 'wing';
+  Object.assign(part, { grain: 'parallel', grainAngle: 20, reviewed: true });
+  const remote: SheetSnapshot = {
+    link: p.googleSheet!,
+    rows: [
+      {
+        partId: part.id,
+        revision: part.revision,
+        name: part.name,
+        grain: 'perpendicular',
+        cut: 0,
+        reviewed: false,
+      },
+    ],
+    acknowledged: [],
+    syncedAt: new Date().toISOString(),
+  };
+  expect(applySheetSnapshot(p, remote).parts[0]).toMatchObject({
+    grain: 'perpendicular',
+    grainAngle: 20,
+    reviewed: false,
+  });
+  const local = queueTrackerChanges(p, { ...p, parts: [{ ...part, grain: 'free', reviewed: false }] });
+  expect(applySheetSnapshot(local, remote).parts[0].grain).toBe('free');
 });

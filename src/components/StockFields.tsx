@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { GlassSelect } from './GlassSelect';
 import type { Part } from '../types';
-import { materialPresets, parseThickness, stockMismatch, thicknessLabel, thicknessPresets } from '../stock';
+import { parseThickness, stockMismatch, thicknessLabel, thicknessPresets } from '../stock';
 import { measurement, unitLabel, useUnits } from '../units';
-import { materialColor, savedMaterials, saveMaterial } from '../materials';
+import { materialColor, materialOptions, savedMaterials, saveMaterial, stockKey } from '../materials';
 
 export default function StockFields({
   part,
@@ -28,14 +28,11 @@ export default function StockFields({
     setCustom(false);
     setInvalid(false);
   }, [part.id, units]);
-  const known = new Map<string, string>();
-  for (const value of [...materialPresets, ...library, ...materials, part.material])
-    if (value.trim())
-      known.set(value.trim().toLowerCase(), known.get(value.trim().toLowerCase()) || value.trim());
+  const known = materialOptions([...library, ...materials, part.material]);
   function addMaterial() {
     const value = name.trim().slice(0, 100);
     if (!value) return;
-    const chosen = known.get(value.toLowerCase()) || value;
+    const chosen = known.get(stockKey(value)) || value;
     setLibrary(saveMaterial(chosen));
     onPatch({ material: chosen });
     setAdding(false);
@@ -62,7 +59,7 @@ export default function StockFields({
           Material
           <GlassSelect
             ariaLabel="Material"
-            value={part.material.trim().toLowerCase()}
+            value={stockKey(part.material)}
             options={[
               { value: '', label: 'Choose material…' },
               ...[...known].map(([value, label]) => ({ value, label, color: materialColor(label) })),

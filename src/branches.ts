@@ -1,9 +1,6 @@
-// Branch palette reused from SolidLocker, GPL-3.0.
-/**
- * The colours a branch can be drawn in.
- */
+import { lightPalette as LANE_COLORS_LIGHT } from '../backend/tracker-format.json';
 
-// One hue per lane; 16 before a repeat.
+// Branch palette reused from SolidLocker, GPL-3.0.
 const LANE_COLORS_DARK = [
   '#4e8cff', // blue
   '#d29922', // amber
@@ -23,27 +20,7 @@ const LANE_COLORS_DARK = [
   '#dbab7a', // sand
 ];
 
-const LANE_COLORS_LIGHT = [
-  '#2563eb', // blue
-  '#d97706', // amber
-  '#0891b2', // teal
-  '#7c3aed', // violet
-  '#db2777', // pink
-  '#16a34a', // green
-  '#ea580c', // orange
-  '#a16207', // gold
-  '#059669', // mint
-  '#e11d48', // coral
-  '#4f46e5', // periwinkle
-  '#65a30d', // lime
-  '#64748b', // slate
-  '#c026d3', // orchid
-  '#047857', // jade
-  '#92400e', // sand
-];
-
-/* Read per call rather than cached. Both reads are cheap and neither forces
-   layout. */
+// Read the current theme on demand so switching it updates the branch colors.
 function onLightBackground(): boolean {
   if (typeof document === 'undefined') return false;
   const chosen = document.documentElement.getAttribute('data-theme');
@@ -52,7 +29,6 @@ function onLightBackground(): boolean {
   return window.matchMedia('(prefers-color-scheme: light)').matches;
 }
 
-/** Both palettes are the same length; the dash rounds count against it. */
 export const LANE_COUNT = LANE_COLORS_DARK.length;
 
 export function laneColor(i: number, light = onLightBackground()): string {

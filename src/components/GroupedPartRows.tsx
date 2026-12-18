@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import type { Part } from '../types';
-import { partGroups, type PartGroup } from '../partTree';
+import { partGroups, visibleGroupParts, type PartGroup } from '../partTree';
 import PartThumbnail from './PartThumbnail';
 
 export function PartTableLink({
@@ -34,10 +34,12 @@ export default function GroupedPartRows({
   parts,
   columns,
   renderPart,
+  renderNavigation,
 }: {
   parts: Part[];
   columns: number;
   renderPart: (part: Part, depth: number) => ReactNode;
+  renderNavigation?: (order: Part[]) => ReactNode;
 }) {
   const tree = useMemo(() => partGroups(parts), [parts]),
     [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -81,6 +83,7 @@ export default function GroupedPartRows({
     <>
       {tree.groups.map((g) => folder(g, 0))}
       {tree.parts.map((p) => renderPart(p, 0))}
+      {renderNavigation?.(visibleGroupParts(tree, collapsed))}
     </>
   );
 }

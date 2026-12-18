@@ -1,7 +1,6 @@
 import type { Part } from './types';
 import { measurement, type Units } from './units';
 
-export const materialPresets = ['Balsa', 'Basswood', 'Plywood', 'Other'];
 export const stockThickness = (part: Part) => part.stockThickness ?? part.thickness;
 export const validThickness = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1000;

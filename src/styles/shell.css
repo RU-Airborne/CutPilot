@@ -234,19 +234,9 @@
 .review-panels[hidden] {
   display: none;
 }
-.viewer-toolbar {
-  flex-wrap: wrap;
-}
-.viewer-toolbar > * {
-  flex-shrink: 0;
-}
 .viewer-empty {
   display: flex;
   flex-direction: column;
-}
-.viewer-empty .viewer-toolbar {
-  position: static;
-  margin: 9px 10px 0 13px;
 }
 .viewer-prompt {
   flex: 1;
@@ -492,6 +482,14 @@
 .settingsbody .setupsection {
   margin: 0;
 }
+.team-setup-status {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
 .settingsbody .source-notes {
   margin-top: 14px;
 }
@@ -535,7 +533,6 @@
 }
 .profile-title,
 .cut-control-label strong,
-.viewer-toolbar > span,
 .viewer-toolbar button {
   font-size: 0.85rem;
 }
@@ -765,11 +762,6 @@
   height: 100%;
   padding: 0 8px;
   line-height: 1;
-}
-.viewer-toolbar > .viewer-title {
-  min-width: 0;
-  flex: 1 1 10rem;
-  overflow: hidden;
 }
 .viewer-title svg {
   flex: none;
@@ -1055,19 +1047,6 @@
   min-width: 130px;
   height: 32px;
 }
-.queue-toolbar .tracker-header {
-  margin-left: auto;
-  gap: 7px;
-}
-.queue-toolbar .tracker-header button {
-  min-height: 32px;
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
-.queue-toolbar .tracker-header span {
-  margin: 0;
-  font-size: 0.76rem;
-}
 .tracker-page .tracker-table td:not([colspan]) {
   padding: 5px 10px;
 }
@@ -1095,8 +1074,7 @@
   .cutting-actions > span {
     display: none;
   }
-  .queue-toolbar,
-  .queue-toolbar .tracker-header {
+  .queue-toolbar {
     gap: 5px;
   }
   .queue-toolbar button {

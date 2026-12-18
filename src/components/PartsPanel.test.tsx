@@ -170,18 +170,180 @@ it('allows a saved or custom material in the split dialog, keeping its menu inte
   HTMLElement.prototype.showPopover = vi.fn();
   const onSplit = vi.fn(),
     p = fixture()[0];
-  p.quantity = 3;
+  p.quantity = 6;
+  p.mesh = { vertices: [], indices: [] };
   p.instances = [0, 1, 2].map((i) => ({ id: `copy-${i}`, assemblyPath: `Wing/Rib ${i}`, mesh: p.mesh }));
   localStorage.setItem('cutpilot-materials', JSON.stringify(['Foam']));
-  act(() => root.render(<MaterialSplit part={p} materials={[]} onSplit={onSplit} onClose={() => {}} />));
+  act(() =>
+    root.render(
+      <MaterialSplit part={p} copies={2} siblings={[]} materials={[]} onSplit={onSplit} onClose={() => {}} />
+    )
+  );
+  expect(host.querySelector('.split-assignments > p')?.textContent).toBe(
+    'Select a part to assign it to the new material.'
+  );
+  expect(host.querySelector('.modal-actions')?.textContent).toBe('CancelSplit material');
   click('New material');
   expect(document.querySelector('.gselect-pop')?.parentElement).toBe(host.querySelector('dialog'));
   expect(button('Foam')).toBeDefined();
   click('Add custom material…');
   input('Custom material name', 'Birch ply');
   click('Add');
-  act(() => host.querySelector<HTMLInputElement>('.occurrence-choices input')!.click());
+  const rows = host.querySelectorAll<HTMLButtonElement>('.placement-row');
+  act(() => rows[0].click());
+  expect(rows[0].textContent).toContain('Birch ply');
+  expect(rows[1].textContent).toContain('Balsa');
+  expect(host.querySelector('.split-assignments')?.textContent).toContain('4 required');
+  expect(host.querySelector('.split-assignments')?.textContent).toContain('2 required');
+  act(() => {
+    rows[1].click();
+    rows[2].click();
+  });
+  expect(button('Split material').disabled).toBe(true);
+  expect(host.querySelector('.modal-actions [role="alert"]')?.textContent).toContain(
+    'Leave at least one placement'
+  );
+  click('Clear selection');
+  expect(host.querySelector('.modal-actions')?.textContent).toBe('CancelSplit material');
+  expect(button('Split material').disabled).toBe(true);
+  act(() => rows[0].click());
   click('Split material');
-  expect(onSplit).toHaveBeenCalledWith(['copy-0'], 'Birch ply');
+  expect(onSplit).toHaveBeenCalledWith(['copy-0'], 'Birch ply', 'Balsa');
   expect(JSON.parse(localStorage.getItem('cutpilot-materials')!)).toContain('Birch ply');
+});
+
+it('assigns both stocks on an unassigned part, preserves locked siblings and cancels without applying', () => {
+  HTMLDialogElement.prototype.showModal = vi.fn();
+  HTMLDialogElement.prototype.close = vi.fn();
+  HTMLElement.prototype.showPopover = vi.fn();
+  const onSplit = vi.fn(),
+    onClose = vi.fn();
+  const p = {
+    ...fixture()[0],
+    material: '',
+    quantity: 2,
+    splitOrigin: 'rib',
+    mesh: { vertices: [], indices: [] },
+  };
+  const instance = (id: string) => ({ id, assemblyPath: 'Wing/Rib', mesh: p.mesh });
+  const part = { ...p, instances: [instance('a'), instance('c')] };
+  const other = { ...p, id: 'other', material: 'Plywood', quantity: 1, instances: [instance('b')] };
+  act(() =>
+    root.render(
+      <MaterialSplit
+        part={part}
+        copies={1}
+        siblings={[other]}
+        materials={['Plywood']}
+        onSplit={onSplit}
+        onClose={onClose}
+      />
+    )
+  );
+  click('Original material');
+  click('Balsa');
+  click('New material');
+  expect(
+    [...document.querySelectorAll('[role="option"]')].some((n) => n.textContent?.includes('Balsa'))
+  ).toBe(false);
+  click('Basswood');
+  const rows = host.querySelectorAll<HTMLButtonElement>('.placement-row');
+  expect(rows[1].disabled).toBe(true);
+  act(() => {
+    rows[1].click();
+    rows[2].click();
+  });
+  expect(rows[0].textContent).toContain('Balsa');
+  expect(rows[1].textContent).toContain('Plywood');
+  expect(rows[2].textContent).toContain('Basswood');
+  expect(button('Split material').disabled).toBe(false);
+  click('Cancel');
+  expect(onSplit).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(part.material).toBe('');
+});
+
+it('steps through the visible tree or flat list with buttons and shortcuts, stopping at either end', () => {
+  const [a, b] = fixture();
+  const parts = [
+    a,
+    b,
+    { ...a, id: 'three', assemblyPath: 'Aircraft/Wing/Rib three', name: 'Rib three' },
+    { ...b, id: 'four', included: false, name: 'Excluded rib' },
+  ];
+  function Harness() {
+    const [selected, select] = useState('');
+    return <PartsPanel parts={parts} selected={selected} onSelect={select} navigationHost={host} />;
+  }
+  act(() => root.render(<Harness />));
+  const selected = () => host.querySelector('.part-row.selected b')?.textContent;
+  const key = (key: string) =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
+    });
+  key('ArrowDown');
+  expect(selected()).toBe('Rib one');
+  expect(button('Previous part').disabled).toBe(true);
+  click('Next part');
+  expect(selected()).toBe('Rib three');
+  expect(host.querySelector('.part-navigation span')?.textContent).toBe('2 of 4');
+  const tail = [...host.querySelectorAll<HTMLButtonElement>('.assembly-row')].find((row) =>
+    row.textContent?.includes('Tail')
+  )!;
+  act(() => tail.click());
+  key('ArrowDown');
+  expect(selected()).toBe('Excluded rib');
+  expect(button('Next part').disabled).toBe(true);
+  key('ArrowDown');
+  expect(selected()).toBe('Excluded rib');
+  click('Flat list');
+  click('Previous part');
+  key('ArrowUp');
+  expect(selected()).toBe('Rib two');
+  click('Filter by material');
+  click('Balsa');
+  key('ArrowDown');
+  expect(selected()).toBe('Rib one');
+  key('ArrowDown');
+  expect(selected()).toBe('Rib three');
+  expect(button('Next part').disabled).toBe(true);
+});
+it('reserves arrow keys for editing, menus and dialogs and ignores them while navigation is disabled', () => {
+  const select = vi.fn(),
+    parts = fixture();
+  const render = (enabled: boolean) =>
+    act(() =>
+      root.render(
+        <PartsPanel
+          parts={parts}
+          selected="one"
+          onSelect={select}
+          navigationHost={host}
+          navigationEnabled={enabled}
+        />
+      )
+    );
+  const down = (target: EventTarget) =>
+    act(() => {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+      );
+    });
+  render(true);
+  down(host.querySelector('input[type=search]')!);
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  host.appendChild(dialog);
+  down(window);
+  dialog.remove();
+  click('Filter by material');
+  down(window);
+  click('Balsa');
+  click('Clear filters');
+  render(false);
+  down(window);
+  expect(select).not.toHaveBeenCalled();
+  render(true);
+  down(window);
+  expect(select).toHaveBeenCalledExactlyOnceWith('two');
 });

@@ -21,11 +21,22 @@ type Props = {
   onSignOut?: () => void;
   onHelp: (url: string) => void;
   compact?: boolean;
+  teamSetupLoaded?: boolean;
 };
+
+function TeamSetupStatus() {
+  return (
+    <div className="team-setup-status" role="status">
+      CutPilot has automatically loaded the team’s Google Sheets sign-in settings from GitHub because you’re a
+      member of RU Airborne.
+    </div>
+  );
+}
 
 export default function GoogleSetup({
   account,
   githubSignedIn,
+  teamSetupLoaded,
   onConfigure,
   onSignIn,
   onSignOut,
@@ -66,10 +77,8 @@ export default function GoogleSetup({
                 <Check size={15} />
                 {email || 'Signed in'}
               </>
-            ) : configured ? (
-              'Sign in with the account that has access to your spreadsheet.'
-            ) : githubSignedIn ? (
-              'RU Airborne members can use GitHub to load the team’s Google setup.'
+            ) : canSignIn ? (
+              'Sign in with the Google account that can edit your spreadsheet.'
             ) : (
               'RU Airborne members can sign in to GitHub first to skip the JSON file.'
             )}
@@ -102,6 +111,7 @@ export default function GoogleSetup({
               )}
         </div>
       </div>
+      {githubSignedIn && teamSetupLoaded && <TeamSetupStatus />}
       {guide && (
         <div className="sheets-guide">
           <FilterBar
@@ -120,22 +130,22 @@ export default function GoogleSetup({
                   <strong>Connect your team</strong>
                   <p>
                     RU Airborne members need GitHub access to CutPilot-Config. Sign in to GitHub in Settings,
-                    then choose <b>Sign in with Google</b>. CutPilot retrieves the team setup automatically.
-                    Other teams can choose a desktop client JSON in Settings.
+                    then choose <b>Sign in with Google</b> to connect your Google account. Other teams can
+                    choose a desktop client JSON in Settings.
                   </p>
                 </li>
               )}
               <li>
                 <strong>{signedIn ? 'Check spreadsheet access' : 'Sign in on this computer'}</strong>
                 <p>
-                  Use the Google account that has access to your spreadsheet. To update the tracker, ask
-                  the owner for Editor access.
+                  Use the Google account that has access to your spreadsheet. To update the tracker, ask the
+                  owner for Editor access.
                 </p>
               </li>
               <li>
-                <strong>{compact ? 'Connect the spreadsheet' : 'Open Cut tracker → Google Sheets'}</strong>
+                <strong>{compact ? 'Connect the spreadsheet' : 'Open Team sync → Google Sheets'}</strong>
                 <p>
-                  Team sync fills in the shared spreadsheet automatically. For a live tracker, paste the link
+                  CutPilot connects to the repository’s tracker automatically. To set one up, paste the link
                   and choose <b>Link spreadsheet</b>.
                 </p>
               </li>
@@ -174,8 +184,8 @@ export default function GoogleSetup({
               <li>
                 <strong>Create a desktop client</strong>
                 <p>
-                  For a separate Google project, choose Clients → Create client → Desktop app and download
-                  the JSON. Share it privately with your team.
+                  For a separate Google project, choose Clients → Create client → Desktop app and download the
+                  JSON. Share it privately with your team.
                 </p>
                 {stepLink('OAuth clients', 'auth/clients')}
               </li>
@@ -189,8 +199,7 @@ export default function GoogleSetup({
             </ol>
           )}
           <div className="guide-note">
-            Testing access can expire. If Google blocks sign-in, check the test users list or contact your
-            Workspace administrator.
+            If Google blocks sign-in, check the test users list or contact your Workspace administrator.
             <button
               className="guide-link"
               onClick={() => onHelp('https://developers.google.com/workspace/sheets/api/quickstart/nodejs')}

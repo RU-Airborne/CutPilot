@@ -254,6 +254,8 @@ export function validateProject(value: unknown): Project {
       s.logSheetId < 0 ||
       typeof s.url !== 'string' ||
       typeof s.title !== 'string' ||
+      ((s.assemblyKey !== undefined || s.branchKey !== undefined) &&
+        (!hash(s.assemblyKey, 64) || !hash(s.branchKey, 64) || typeof s.assemblyTitle !== 'string')) ||
       (s.tabTitle !== undefined && typeof s.tabTitle !== 'string') ||
       (s.copiesChecked !== undefined && typeof s.copiesChecked !== 'boolean') ||
       !Array.isArray(s.keys) ||
@@ -269,6 +271,7 @@ export function validateProject(value: unknown): Project {
     Number.isInteger(e.delta) &&
     e.delta !== 0 &&
     Math.abs(e.delta) <= 100000 &&
+    (e.by === undefined || typeof e.by === 'string') &&
     Number.isFinite(Date.parse(e.at));
   if (p.cutEvents !== undefined) {
     if (
@@ -277,7 +280,6 @@ export function validateProject(value: unknown): Project {
         (e) =>
           validEvent(e) &&
           typeof e.name === 'string' &&
-          (e.by === undefined || typeof e.by === 'string') &&
           (e.material === undefined || typeof e.material === 'string')
       ) ||
       new Set(p.cutEvents.map((e) => e.id)).size !== p.cutEvents.length
@@ -304,6 +306,8 @@ export function validateProject(value: unknown): Project {
         ) ||
         (u.commentId !== undefined && typeof row.notes !== 'string') ||
         ![row.id, row.name, row.revision, row.material].every((s) => typeof s === 'string') ||
+        (row.grain !== undefined &&
+          (!['parallel', 'perpendicular', 'free'].includes(row.grain) || !Number.isFinite(row.grainAngle))) ||
         typeof row.reviewed !== 'boolean' ||
         !Number.isInteger(row.cut) ||
         row.cut < 0 ||

@@ -78,7 +78,11 @@ def checked_profile(profile):
     return poly
 
 
-def write_pdf(profile, target, title, *, grain="free", grain_angle=0):
+def inches(mm_value):
+    return None if mm_value is None else round(mm_value / 25.4, 12)
+
+
+def write_pdf(profile, target, title, *, grain="free", grain_angle=0, thickness_in=None):
     checked_profile(profile)
     lines = profile.get("cutLines") or profile["loops"]
     x0 = min(x for loop in lines for x, y in loop)
@@ -90,12 +94,14 @@ def write_pdf(profile, target, title, *, grain="free", grain_angle=0):
     width = x1 - x0
     height = y1 - y0
     if width <= 0 or height <= 0 or max(width, height) > 5000:
-        raise ValueError("Part dimensions are outside the supported range (0–5000 mm).")
+        raise ValueError("Part dimensions must be positive and at most 196.85 inches.")
     doc = canvas.Canvas(
         str(target), pagesize=((width + 2 * margin) * mm, (height + margin + bottom) * mm), pageCompression=1
     )
     doc.setTitle(title)
     doc.setAuthor("CutPilot")
+    if thickness_in is not None:
+        doc.setSubject(f"Stock thickness {thickness_in:.9g} in")
     # Store the reference axis (degrees CCW from +X), before applying the rule.
     # Keep it out of the page content so a laser sees only the cutting paths.
     doc.setKeywords(f"CutPilot:grain:v1:{grain}:{grain_angle}")
@@ -182,7 +188,8 @@ def export_parts(project, destination, only_remaining=False, part_ids=None):
     manifest = []
     try:
         for index, (p, count) in enumerate(candidates):
-            group = f"{safe_name(p['material'])}-{stock_thickness(p):g}mm"
+            thickness_in = inches(stock_thickness(p))
+            group = f"{safe_name(p['material'])}-{thickness_in:.9g}in"
             folder = root / group
             folder.mkdir(exist_ok=True)
             # BalsaNest derives its default raster text from the filename.
@@ -195,7 +202,12 @@ def export_parts(project, destination, only_remaining=False, part_ids=None):
                 folder.mkdir()
             relative = (folder / filename).relative_to(root).as_posix()
             write_pdf(
-                p["profile"], folder / filename, p["name"], grain=p["grain"], grain_angle=p["grainAngle"]
+                p["profile"],
+                folder / filename,
+                p["name"],
+                grain=p["grain"],
+                grain_angle=p["grainAngle"],
+                thickness_in=thickness_in,
             )
             manifest.append(
                 {
@@ -203,6 +215,11 @@ def export_parts(project, destination, only_remaining=False, part_ids=None):
                     "part": p["name"],
                     "revision": p.get("revision", ""),
                     "material": p["material"],
+                    "thicknessIn": thickness_in,
+                    "cadThicknessIn": inches(p.get("thickness")),
+                    "widthIn": inches(p["profile"]["width"]),
+                    "heightIn": inches(p["profile"]["height"]),
+                    # Retain unit-qualified keys for existing nesting integrations.
                     "thicknessMm": stock_thickness(p),
                     "cadThicknessMm": p.get("thickness"),
                     "quantity": count,
@@ -220,16 +237,17 @@ def export_parts(project, destination, only_remaining=False, part_ids=None):
             )
         (root / "manifest.json").write_text(
             json.dumps(
-                {"project": project["name"], "units": "mm", "kerfApplied": False, "parts": manifest}, indent=2
+                {"project": project["name"], "units": "in", "kerfApplied": False, "parts": manifest}, indent=2
             ),
             encoding="utf-8",
         )
         with (root / "cut-list.csv").open("w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=list(manifest[0]))
+            columns = [key for key in manifest[0] if not key.endswith("Mm")]
+            writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(manifest)
         (root / "READ-ME.txt").write_text(
-            "CutPilot: vector PDFs at 1:1 scale in millimetres.\n"
+            "CutPilot vector PDFs at 1:1 scale. Dimensions and stock thickness are in inches.\n"
             "Nominal cutting contours; no kerf compensation.\n"
             "BalsaNest with CutPilot support reads the grain rule and reference angle from each PDF.\n"
             "Use cut-list.csv for quantities, material and grain.\n"
@@ -293,6 +311,9 @@ ALIASES = {
     "revision": "revision",
     "rev": "revision",
     "versionoflasercutpart": "revision",
+    "thicknessin": "stockThickness",
+    "sheetthicknessin": "stockThickness",
+    "stockthicknessin": "stockThickness",
     "thicknessmm": "stockThickness",
     "sheetthicknessmm": "stockThickness",
     "stockthicknessmm": "stockThickness",
@@ -330,8 +351,12 @@ ALIASES = {
 }
 
 
+def header_key(value):
+    return re.sub("[^a-z0-9]", "", str(value).lower())
+
+
 def header_columns(row):
-    return {i: ALIASES.get(re.sub("[^a-z0-9]", "", str(x).lower())) for i, x in enumerate(row)}
+    return {i: ALIASES.get(header_key(value)) for i, value in enumerate(row)}
 
 
 def read_bom(filename, tracker=False):
@@ -421,6 +446,10 @@ def read_bom(filename, tracker=False):
     if len(data) > 50001:
         raise ValueError("Parts list exceeds 50,000 rows.")
     columns = header_columns(data[0])
+    in_inches = any(
+        key == "stockThickness" and header_key(data[0][i]).endswith("in")
+        for i, key in columns.items()
+    )
     if "name" not in columns.values():
         raise ValueError("BOM needs a Part Number, Part Name, File Name or Name column in the first row.")
     known = [key for key in columns.values() if key]
@@ -474,12 +503,14 @@ def read_bom(filename, tracker=False):
         if "stockThickness" in row:
             try:
                 thickness = float(row["stockThickness"])
+                if in_inches:
+                    thickness = round(thickness * 25.4, 9)
                 if not valid_thickness(thickness):
                     raise ValueError()
                 row["stockThickness"] = thickness
             except ValueError:
                 warnings.append(
-                    f"Row {lineno}: invalid sheet thickness in mm "
+                    f"Row {lineno}: invalid sheet thickness in {'inches' if in_inches else 'mm'} "
                     + ("— row skipped." if tracker else "ignored.")
                 )
                 row.pop("stockThickness")
@@ -556,7 +587,7 @@ def tracker_rows(project):
             spare,
             c,
             max(0, q + spare - c),
-            thickness,
+            inches(thickness),
             p["id"],
             p.get("cadUrl", ""),
         ]

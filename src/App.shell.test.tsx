@@ -15,16 +15,36 @@ vi.mock('./storage', () => storage);
 vi.mock('./components/Viewer', () => ({
   default: ({
     modelName,
+    defaultMode,
+    navigationRef,
+    hideExcluded,
+    onHideExcludedChange,
     selected,
     parts,
     children,
   }: {
     modelName: string;
+    defaultMode?: string;
+    navigationRef?: React.Ref<HTMLDivElement>;
+    hideExcluded: boolean;
+    onHideExcludedChange: (hidden: boolean) => void;
     selected: string;
     parts: Project['parts'];
     children?: ReactNode;
   }) => (
-    <div data-testid="viewer" data-model={modelName} data-selected={selected} data-parts={parts.length}>
+    <div
+      data-testid="viewer"
+      data-mode={defaultMode}
+      data-model={modelName}
+      data-selected={selected}
+      data-parts={parts.length}
+    >
+      <div ref={navigationRef} className="viewer-navigation" />
+      <button
+        aria-label="Hide excluded"
+        aria-pressed={hideExcluded}
+        onClick={() => onHideExcludedChange(!hideExcluded)}
+      />
       {parts.length === 0 && children}
     </div>
   ),
@@ -119,6 +139,8 @@ beforeEach(() => {
     setProjectName: vi.fn(),
     onMenuAction: vi.fn(() => () => {}),
     googleStatus: vi.fn(async () => ({ configured: false, signedIn: false, email: '' })),
+    googlePrepareTeam: vi.fn(async () => false),
+    productionSetSheet: vi.fn(async () => {}),
     githubStatus: vi.fn(async () => ({ signedIn: false, login: '', canPrepare: true })),
     githubBranches: vi.fn(async () => ['main', 'Prototype-1']),
     githubCancelSignIn: vi.fn(),
@@ -262,6 +284,7 @@ it('pins the sidebar, keeps the viewer mounted across pages, and retains setting
   });
   await render(project());
   const viewer = host.querySelector('[data-testid="viewer"]');
+  expect(viewer?.getAttribute('data-mode')).toBe('materials');
   const rail = host.querySelector('.navrail')!;
   expect([...rail.querySelectorAll('[data-page]')].map((button) => button.textContent)).toEqual([
     'Part review',
@@ -295,9 +318,14 @@ it('pins the sidebar, keeps the viewer mounted across pages, and retains setting
   expect(api.exportParts).toHaveBeenCalledOnce();
   expect(host.querySelector('.notice')?.textContent).toContain('Exported 1 PDF');
   await named('Cut tracker', rail);
+  expect(viewer?.getAttribute('data-mode')).toBe('progress');
   expect(host.querySelector('.workspace-heading h2')?.textContent).toBe('Cut tracker');
-  expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Export XLSX')).toBe(true);
+  expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Export XLSX')).toBe(false);
+  api.exportTracker = vi.fn(async () => '/tracker.xlsx');
+  await act(async () => vi.mocked(api.onMenuAction).mock.calls[0][0]('export-tracker'));
+  expect(api.exportTracker).toHaveBeenCalledOnce();
   await named('Part review', rail);
+  expect(viewer?.getAttribute('data-mode')).toBe('materials');
   expect(host.querySelector('[data-testid="viewer"]')).toBe(viewer);
   expect(host.querySelector('.workspace-page')?.hasAttribute('hidden')).toBe(false);
 });
@@ -326,7 +354,7 @@ it('keeps the GitHub viewer in Cut tracker on Mac before and after opening prepa
   expect(viewer.getAttribute('data-model')).toBe('Plane');
   await named('Check for shared STEP', viewer);
   expect(githubCheck).toHaveBeenCalledOnce();
-  expect(host.querySelector('.sheet-trigger')?.getAttribute('title')).toBe('team/plane');
+  expect(host.querySelector('.ghbar .team-button')).not.toBeNull();
   expect(host.querySelector('.queue-empty')?.textContent).toBe('Waiting for the prepared part list');
   expect(host.querySelector('.production-summary')).toBeNull();
   await named('Open prepared project…', viewer);
@@ -783,6 +811,112 @@ it('shows elapsed time and measured preparation progress, then clears it', async
   expect(host.querySelector('.preparation-progress')).toBeNull();
 });
 
+it('keeps part navigation in the viewer when the inspector opens and closes', async () => {
+  await render(project());
+  const nav = host.querySelector('[data-testid="viewer"] .part-navigation');
+  expect(nav).not.toBeNull();
+  expect(host.querySelector('.inspector')).toBeNull();
+  expect(nav?.querySelector('span')?.textContent).toBe('2 visible');
+  await click('[aria-label="Next part"]');
+  expect(host.querySelector('.inspector')).not.toBeNull();
+  expect(host.querySelectorAll('.part-navigation')).toHaveLength(1);
+  expect(nav?.querySelector('span')?.textContent).toBe('1 of 2');
+  await click('[aria-label="Next part"]');
+  expect(nav?.querySelector('span')?.textContent).toBe('2 of 2');
+  await click('[aria-label="Previous part"]');
+  expect(nav?.querySelector('span')?.textContent).toBe('1 of 2');
+  await click('.close-part');
+  expect(host.querySelector('.inspector')).toBeNull();
+  expect(host.querySelector('[data-testid="viewer"] .part-navigation')).toBe(nav);
+  expect(nav?.querySelector('span')?.textContent).toBe('2 visible');
+});
+
+it('reveals excluded parts on selection by row, button or keyboard without including them', async () => {
+  const p = project();
+  p.parts[1].included = false;
+  localStorage.setItem('cutpilot-hide-excluded', 'true');
+  await render(p);
+  const toggle = '[aria-label="Hide excluded"]';
+  const hidden = () => host.querySelector(toggle)?.getAttribute('aria-pressed');
+  const excluded = '.part-row.is-excluded';
+  await click('.part-row:not(.is-excluded)');
+  expect(hidden()).toBe('true');
+  await click(excluded);
+  expect(hidden()).toBe('false');
+  expect(localStorage.getItem('cutpilot-hide-excluded')).toBe('false');
+  expect(host.querySelector(excluded)?.getAttribute('aria-pressed')).toBe('true');
+  await click('[aria-label="Previous part"]');
+  expect(hidden()).toBe('false');
+  await click(toggle);
+  expect(hidden()).toBe('true');
+  await click('[aria-label="Next part"]');
+  expect(hidden()).toBe('false');
+  await click('[aria-label="Previous part"]');
+  await click(toggle);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }));
+  });
+  expect(hidden()).toBe('false');
+  expect(host.querySelector(excluded)?.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelector('[data-testid="viewer"]')?.getAttribute('data-selected')).toBe(p.parts[1].id);
+});
+
+it('navigates only the visible tracker queue and keeps the position of a just-completed part', async () => {
+  const p = project();
+  p.parts = ['Root', 'Middle', 'Tip', 'Tail'].map((name, i) => ({
+    ...p.parts[0],
+    name,
+    id: 'rib-' + i,
+    assemblyPath: (i === 3 ? 'Tail/' : 'Wing/') + name,
+    cut: 0,
+    quantity: 1,
+    spare: 0,
+    included: true,
+  }));
+  await render(p);
+  const current = () => host.querySelector('.tracker-entry h3')?.textContent;
+  const key = async (key: string, target: EventTarget = window) => {
+    await act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+  };
+  const nav = () => host.querySelector('[data-testid="viewer"] .part-navigation span')?.textContent;
+  await click('[data-page="tracker"]');
+  expect(host.querySelectorAll('.part-navigation')).toHaveLength(1);
+  expect(nav()).toBe('4 visible');
+  await click('.tracker-queue [title="Tail"].table-folder-toggle');
+  expect(nav()).toBe('3 visible');
+  await click('[aria-label="Next part"]');
+  expect(current()).toBe('Root');
+  await key('ArrowDown');
+  expect(current()).toBe('Middle');
+  await key('ArrowUp', host.querySelector('#tracker-comment')!);
+  expect(current()).toBe('Middle');
+  await click('[aria-label="Increase cut quantity"]');
+  expect(nav()).toBe('2 visible');
+  await click('[aria-label="Next part"]');
+  expect(current()).toBe('Tip');
+  expect(nav()).toBe('2 of 2');
+  await key('ArrowUp');
+  expect(current()).toBe('Root');
+  await click('.queue-tabs [role="tab"]:last-child');
+  expect(nav()).toBe('1 visible');
+  await key('ArrowDown', host.querySelector('.queue-tabs [role="tab"]:last-child')!);
+  expect(current()).toBe('Middle');
+  expect(nav()).toBe('1 of 1');
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Search queue"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'nonexistent');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(nav()).toBe('0 visible');
+  expect(host.querySelectorAll('.part-navigation button:disabled')).toHaveLength(2);
+  await click('[data-page="parts"]');
+  expect(nav()).toBe('2 of 4');
+  await click('[data-page="settings"]');
+  expect(host.querySelector('.part-navigation')).toBeNull();
+});
+
 it('keeps the unfinished queue open after completion and lets the operator continue', async () => {
   const p = project();
   p.parts[0] = { ...p.parts[0], quantity: 2, spare: 0, cut: 1, reviewed: false };
@@ -1067,7 +1201,9 @@ it('previews divergent legacy reports before import and catches edits immediatel
   const published = reportSeed(p, link);
   const report = { ...link, rows: [{ ...published.rows[0], notes: 'Changed', cut: 2 }] };
   api.googleReport = vi.fn().mockResolvedValue(report);
-  api.productionRead = vi.fn().mockResolvedValue({ head: 'one', assembly: p.teamBase });
+  api.productionRead = vi
+    .fn()
+    .mockResolvedValue({ head: 'one', assembly: p.teamBase, spreadsheetId: p.teamSheetId });
   api.productionWrite = vi.fn().mockResolvedValue({ head: 'two' });
   expect((await syncReport(api, p, () => true))?.message).toContain('Preview edits');
   expect(reportPreview(p, report).changes).toHaveLength(1);
@@ -1078,7 +1214,7 @@ it('previews divergent legacy reports before import and catches edits immediatel
   expect(api.productionWrite).toHaveBeenCalledTimes(1);
 });
 
-it('batches ongoing GitHub cuts for five minutes by default', async () => {
+it('checks GitHub every 15 seconds and sends edits 30 seconds after the first change by default', async () => {
   vi.useFakeTimers();
   const p = preparedProject();
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
@@ -1090,17 +1226,22 @@ it('batches ongoing GitHub cuts for five minutes by default', async () => {
   });
   await render(p);
   await click('.team-button');
-  await named('Share on GitHub');
-  await click('[data-page="tracker"]');
-  await click('.part-data-row');
-  await click('[aria-label="Increase cut quantity"]');
+  await named('Sync cuts and STEP files');
+  vi.mocked(api.productionRead).mockClear();
   const advance = async (ms: number) =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
-  await advance(200000);
+  await advance(14999);
+  expect(api.productionRead).not.toHaveBeenCalled();
+  await advance(1);
+  expect(api.productionRead).toHaveBeenCalledOnce();
+  await click('[data-page="tracker"]');
+  await click('.part-data-row');
   await click('[aria-label="Increase cut quantity"]');
-  await advance(99999);
+  await advance(20000);
+  await click('[aria-label="Increase cut quantity"]');
+  await advance(9999);
   expect(api.productionWrite).toHaveBeenCalledTimes(1);
   await advance(1);
   expect(api.productionWrite).toHaveBeenCalledTimes(2);
@@ -1119,67 +1260,265 @@ it('changes the live team check interval and batches edits independently', async
   });
   await render(p);
   await click('.team-button');
-  await named('Share on GitHub');
+  await named('Sync cuts and STEP files');
   await click('[data-page="settings"]');
   const interval = host.querySelector('[aria-label="Team sync check interval"]')!;
   const delay = host.querySelector('[aria-label="Team sync edit delay"]')!;
-  expect(interval.querySelector('.active')?.textContent).toBe('5 min');
-  expect(delay.querySelector('.active')?.textContent).toBe('5 min');
-  await named('15 s', interval);
-  await named('30 s', delay);
-  expect(localStorage.getItem('cutpilot.team.pollMs')).toBe('15000');
-  expect(localStorage.getItem('cutpilot.team.delayMs')).toBe('30000');
+  expect(interval.querySelector('.active')?.textContent).toBe('15 s');
+  expect(delay.querySelector('.active')?.textContent).toBe('30 s');
+  await named('30 s', interval);
+  await named('1 min', delay);
+  expect(localStorage.getItem('cutpilot.team.pollMs')).toBe('30000');
+  expect(localStorage.getItem('cutpilot.team.delayMs')).toBe('60000');
   vi.mocked(api.productionRead).mockClear();
   const advance = async (ms: number) =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
-  await advance(14999);
+  await advance(29999);
   expect(api.productionRead).not.toHaveBeenCalled();
   await advance(1);
   expect(api.productionRead).toHaveBeenCalledOnce();
   await click('[data-page="tracker"]');
   await click('.part-data-row');
   await click('[aria-label="Increase cut quantity"]');
-  await advance(29999);
+  await advance(59999);
   expect(api.productionWrite).toHaveBeenCalledTimes(1);
   await advance(1);
   expect(api.productionWrite).toHaveBeenCalledTimes(2);
 });
 
-it('shares only the pasted Sheets ID and includes prepared STEP files by default', async () => {
+it('keeps previously selected team sync intervals', async () => {
+  localStorage.setItem('cutpilot.team.pollMs', '300000');
+  localStorage.setItem('cutpilot.team.delayMs', '1500');
+  await render(preparedProject());
+  await click('[data-page="settings"]');
+  expect(host.querySelector('[aria-label="Team sync check interval"] .active')?.textContent).toBe('5 min');
+  expect(host.querySelector('[aria-label="Team sync edit delay"] .active')?.textContent).toBe('1.5 s');
+});
+
+async function enterSheetLink(value: string) {
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Google Sheets link"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function sheetFixture(p: Project, spreadsheetId: string) {
+  const { id, revision } = p.parts[0];
+  return {
+    link: {
+      spreadsheetId,
+      title: 'Team ' + spreadsheetId[0],
+      url: 'https://docs.google.com/spreadsheets/d/' + spreadsheetId + '/edit#gid=42',
+      partSheetId: 42,
+      logSheetId: 43,
+      keys: [id.length + ':' + id + ':' + revision],
+    },
+    rows: [{ partId: id, revision, cut: 2, name: 'Shared rib' }],
+    acknowledged: [],
+    syncedAt: new Date().toISOString(),
+  };
+}
+function signInTeam() {
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  vi.mocked(api.googleStatus).mockResolvedValue({
+    signedIn: true,
+    email: 'pilot@example.com',
+    configured: true,
+  });
+}
+
+it('loads the team side view without sending a personal taper preference to GitHub', async () => {
+  const { snapshot } = await import('./production');
   const p = preparedProject(),
-    id = 'Y'.repeat(36);
+    part = p.parts[0];
+  part.profileOptions = {
+    side: { ...part.profile!, method: 'side-view' },
+    larger: { ...part.profile!, method: 'larger-face' },
+    smaller: { ...part.profile!, method: 'smaller-face' },
+  };
+  part.profile = part.profileOptions.side;
+  const team = snapshot(p);
+  localStorage.setItem('cutpilot-taper-mode', 'larger');
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: false });
+  api.productionRead = vi.fn().mockResolvedValue({ head: 'team', assembly: team, stepShared: true });
+  api.productionWrite = vi.fn();
+  await render(p);
+  await click('.team-button');
+  expect(host.querySelector('.github-section')?.textContent).toContain('Everyone with repository access');
+  await named('Sync cuts and STEP files');
+  expect(host.querySelector('.team-dialog')).toBeNull();
+  await click('[data-page="settings"]');
+  const current = () => host.querySelector('[aria-label="Tapered part profile"] .active')?.textContent;
+  expect(current()).toBe('Export side view');
+  expect(localStorage.getItem('cutpilot-taper-mode')).toBe('larger');
+  await named('Save', host.querySelector('.ghbar')!);
+  const saved = vi.mocked(api.saveProject).mock.lastCall![0];
+  expect(saved.parts[0].profile?.method).toBe('side-view');
+  expect(saved.parts[0].cut).toBe(part.cut);
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  vi.mocked(api.openProject).mockResolvedValueOnce(structuredClone(saved));
+  await act(async () => vi.mocked(api.onMenuAction).mock.calls[0][0]('open'));
+  await click('[data-page="settings"]');
+  expect(current()).toBe('Export side view');
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  await named('Keep smaller');
+  expect(current()).toBe('Keep smaller');
+  expect(localStorage.getItem('cutpilot-taper-mode')).toBe('larger');
+});
+it('keeps spreadsheet drafts out of GitHub cut and STEP sharing', async () => {
+  const p = preparedProject();
   vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
   api.productionRead = vi.fn().mockResolvedValue({ head: null, stepBytes: 123456 });
   api.productionWrite = vi.fn().mockResolvedValue({ head: 'first' });
   await render(p);
-  expect(host.querySelector('.team-button')?.textContent).toBe('Team sync');
   await click('[data-page="tracker"]');
-  await click('.sheet-trigger');
-  async function enter(input: HTMLInputElement, value: string) {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  }
-  const url = 'https://docs.google.com/spreadsheets/d/' + id + '/edit?resourcekey=private#gid=42';
-  await enter(host.querySelector<HTMLInputElement>('[aria-label="Google Sheets link"]')!, url);
-  await click('[aria-label="Close Google Sheets"]');
+  expect(host.querySelector('.cut-tracker .sheet-trigger, .cut-tracker .queue-files')).toBeNull();
   await click('.team-button');
-  const link = host.querySelector<HTMLInputElement>('.team-dialog input[type=url]')!;
-  expect(link.value).toBe(url);
-  await enter(link, 'https://example.com/spreadsheets/d/' + id);
-  expect(host.querySelector<HTMLButtonElement>('.team-dialog .primary')?.disabled).toBe(true);
-  await enter(link, url);
-  const toggle = host.querySelector<HTMLInputElement>('.team-dialog input[type=checkbox]')!;
-  expect(toggle.checked).toBe(true);
-  await named('Share on GitHub');
-  const args = vi.mocked(api.productionWrite).mock.calls[0];
-  expect(args.slice(3)).toEqual([id, true]);
-  expect(JSON.stringify(args)).not.toContain('resourcekey');
-  await click('.sheet-trigger');
-  expect(host.querySelector('.tracker-connection')?.textContent).toContain('Open spreadsheet');
+  expect([...host.querySelectorAll('.sync-section h3')].map((el) => el.textContent)).toEqual([
+    'GitHub',
+    'Google Sheets',
+  ]);
+  expect(host.querySelector('.tracker-help')?.textContent).toBe(
+    'Use a spreadsheet you can edit. Each branch has its own tab.'
+  );
+  await enterSheetLink(
+    'https://docs.google.com/spreadsheets/d/' + 'Y'.repeat(36) + '/edit?resourcekey=private#gid=42'
+  );
+  expect(host.querySelector<HTMLInputElement>('.github-section input[type=checkbox]')!.checked).toBe(true);
+  await named('Sync cuts and STEP files');
+  expect(vi.mocked(api.productionWrite).mock.calls[0].slice(3)).toEqual([undefined, true]);
+  expect(api.productionSetSheet).not.toHaveBeenCalled();
+});
+
+it('links, confirms repository-wide removal and relinks without publishing any assembly or credentials', async () => {
+  const p = preparedProject(),
+    first = 'A'.repeat(32),
+    second = 'B'.repeat(32);
+  signInTeam();
+  let shared: string | null = null;
+  api.productionRead = vi.fn(async () => ({
+    head: 'team',
+    spreadsheetId: shared ?? undefined,
+    spreadsheetUnlinked: !shared,
+  }));
+  api.productionSetSheet = vi.fn(async (_source, previous, next) => {
+    expect(previous).toBe(shared);
+    shared = next;
+  });
+  api.productionWrite = vi.fn();
+  api.googleConnect = vi
+    .fn()
+    .mockResolvedValueOnce(sheetFixture(p, first))
+    .mockResolvedValueOnce(sheetFixture(p, second));
+  await render(p);
+  await click('.team-button');
+  for (const id of [first, second]) {
+    await enterSheetLink('https://docs.google.com/spreadsheets/d/' + id + '/edit?resourcekey=private#gid=42');
+    await named('Link spreadsheet');
+    expect(shared).toBe(id);
+    expect(host.querySelector('.sheet-name')?.textContent).toContain('Team ' + id[0]);
+    if (id === first) {
+      await named('Unlink');
+      expect(shared).toBe(first);
+      await named('Unlink for everyone');
+      expect(shared).toBeNull();
+      expect(host.querySelector<HTMLInputElement>('.sheet-url input')?.value).toBe('');
+    }
+  }
+  expect(api.productionWrite).not.toHaveBeenCalled();
+  expect(vi.mocked(api.productionSetSheet).mock.calls.map((args) => args.slice(1))).toEqual([
+    [null, first],
+    [first, null],
+    [null, second],
+  ]);
+  expect(JSON.stringify(vi.mocked(api.productionSetSheet).mock.calls)).not.toContain('resourcekey');
+});
+
+it('opens a repository tracker read-only, follows a replacement and forgets the previous link on removal', async () => {
+  const p = preparedProject();
+  signInTeam();
+  let shared: string | undefined = 'A'.repeat(32);
+  api.productionRead = vi.fn(async () => ({
+    head: 'team',
+    spreadsheetId: shared,
+    spreadsheetUnlinked: !shared,
+  }));
+  api.googleFind = vi.fn(async (id) => sheetFixture(p, id));
+  api.googleConnect = vi.fn();
+  api.productionWrite = vi.fn();
+  await render(p);
+  expect(api.googleFind).toHaveBeenCalledWith(shared, expect.objectContaining({ branch: 'main' }));
+  await named('Save', host.querySelector('.ghbar')!);
+  expect(vi.mocked(api.saveProject).mock.lastCall![0].parts[0]).toMatchObject({ name: 'Shared rib', cut: 2 });
+  await click('.team-button');
+  expect(host.querySelector('.sheet-name')?.textContent).toContain('Team A');
+  shared = 'B'.repeat(32);
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(host.querySelector('.sheet-name')?.textContent).toContain('Team B');
+  shared = undefined;
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(host.querySelector('.sheet-name')).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('.sheet-url input')?.value).toBe('');
+  expect(api.googleConnect).not.toHaveBeenCalled();
+  expect(api.productionSetSheet).not.toHaveBeenCalled();
+  expect(api.productionWrite).not.toHaveBeenCalled();
+});
+
+it('shares a pre-existing local link only when requested and leaves it usable on a GitHub error', async () => {
+  const p = preparedProject(),
+    id = 'Z'.repeat(32);
+  p.googleSheet = sheetFixture(p, id).link;
+  signInTeam();
+  api.productionRead = vi.fn().mockResolvedValue({ head: null });
+  api.productionSetSheet = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Write access required'))
+    .mockImplementationOnce(async () => {
+      vi.mocked(api.productionRead).mockResolvedValue({ head: 'linked', spreadsheetId: id });
+    });
+  await render(p);
+  await click('.team-button');
+  expect(api.productionSetSheet).not.toHaveBeenCalled();
+  await named('Share link');
+  expect(host.querySelector('.team-sheets [role=alert]')?.textContent).toContain('Write access required');
+  expect(host.querySelector('.sheet-name')?.textContent).toContain('Team Z');
+  await named('Share link');
+  expect(api.productionSetSheet).toHaveBeenCalledWith(
+    expect.objectContaining({ repository: 'team/plane' }),
+    null,
+    id
+  );
+  expect(host.querySelector('.team-sheets')?.textContent).not.toContain('Share link');
+  expect(host.querySelector('.sheet-name')?.textContent).toContain('Team Z');
+});
+
+it('does not send queued cuts to a newly shared spreadsheet', async () => {
+  const p = preparedProject();
+  p.teamSheetId = 'A'.repeat(32);
+  p.googleSheet = sheetFixture(p, p.teamSheetId).link;
+  p.pendingCuts = [
+    {
+      id: 'pending-1',
+      partId: p.parts[0].id,
+      revision: p.parts[0].revision,
+      at: new Date().toISOString(),
+      delta: 1,
+    },
+  ];
+  signInTeam();
+  api.productionRead = vi.fn().mockResolvedValue({ head: 'next', spreadsheetId: 'B'.repeat(32) });
+  api.googleFind = vi.fn();
+  await render(p);
+  await click('.team-button');
+  expect(host.querySelector('.sheet-name')?.textContent).toContain('Team A');
+  expect(host.querySelector('.team-sheets [role=alert]')?.textContent).toContain('previous spreadsheet');
+  expect(api.googleFind).not.toHaveBeenCalled();
 });
 it('shares only STEP files without joining an older tracker or publishing the local sheet', async () => {
   const { snapshot } = await import('./production');
@@ -1204,12 +1543,15 @@ it('shares only STEP files without joining an older tracker or publishing the lo
   await render(p);
   await click('.team-button');
   await named('Share STEP files only');
-  expect(api.shareStep).toHaveBeenCalledWith(expect.objectContaining({ assembly: p.gitSource!.assembly }), 'old');
+  expect(api.shareStep).toHaveBeenCalledWith(
+    expect.objectContaining({ assembly: p.gitSource!.assembly }),
+    'old'
+  );
   expect(JSON.stringify(vi.mocked(api.shareStep).mock.calls)).not.toContain(spreadsheetId);
   expect(api.productionWrite).not.toHaveBeenCalled();
   expect(host.querySelector('.team-dialog')?.textContent).toContain('STEP files are available');
-  expect(host.querySelector('.team-dialog')?.textContent).toContain('Load team version');
-  expect(host.querySelector<HTMLInputElement>('.team-dialog input[type=url]')?.value).toContain(spreadsheetId);
+  expect(host.querySelector('.team-dialog')?.textContent).toContain('Sync cuts and STEP files');
+  expect(host.querySelector('.sheet-name')?.textContent).toContain(p.googleSheet.title);
 });
 it('remembers STEP opt-out across syncs and skips a teammate’s matching upload on retry', async () => {
   const p = preparedProject();
@@ -1228,13 +1570,13 @@ it('remembers STEP opt-out across syncs and skips a teammate’s matching upload
   const checkbox = '.team-dialog input[type=checkbox]';
   await click('.team-button');
   await click(checkbox);
-  await named('Share on GitHub');
+  await named('Sync cuts only');
   expect(api.productionWrite).toHaveBeenCalledTimes(1);
   expect(vi.mocked(api.productionWrite).mock.calls[0][4]).toBe(false);
   await click('.team-button');
   expect(host.querySelector<HTMLInputElement>(checkbox)?.checked).toBe(false);
   await click(checkbox);
-  await named('Close', host.querySelector('.team-dialog')!);
+  await click('[aria-label="Close Team sync"]');
   await act(async () => {
     window.dispatchEvent(new Event('online'));
   });
@@ -1254,7 +1596,7 @@ it('joins an identical first share that arrived while the dialog was open withou
   await click('.team-button');
   const { snapshot } = await import('./production');
   remote = { head: 'teammate', stepShared: true, assembly: { ...snapshot(p), updatedAt: 'now' } };
-  await named('Share on GitHub');
+  await named('Sync cuts and STEP files');
   expect(api.productionWrite).not.toHaveBeenCalled();
   expect(host.querySelector('.team-dialog')).toBeNull();
   await click('.team-button');
@@ -1285,22 +1627,23 @@ it.each([true, false])(
       ];
     vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
     api.productionRead = vi.fn().mockResolvedValue({ head: null });
-    api.productionWrite = vi.fn().mockResolvedValue({ head: 'first' });
+    api.productionWrite = vi.fn<Bridge['productionWrite']>(async (_source, _head, assembly, id) => {
+      vi.mocked(api.productionRead).mockResolvedValue({ head: 'first', assembly, spreadsheetId: id });
+      return { head: 'first' };
+    });
     await render(p);
     await click('.team-button');
-    expect(host.querySelector<HTMLInputElement>('.team-dialog input[type=url]')?.value).toContain(
-      spreadsheetId
-    );
-    await named('Share on GitHub');
+    expect(host.querySelector('.sheet-name')?.textContent).toContain(p.googleSheet.title);
+    await named('Sync cuts and STEP files');
     if (pending) {
       expect(api.productionWrite).not.toHaveBeenCalled();
       expect(host.querySelector('.team-dialog')?.textContent).toContain('Sync pending');
     } else {
       expect(vi.mocked(api.productionWrite).mock.calls[0].slice(3)).toEqual([spreadsheetId, false]);
       await click('[data-page="tracker"]');
-      await click('.sheet-trigger');
+      await click('.team-button');
       expect(host.querySelector('#sheet-panel')?.textContent).toContain('Publish report');
-      expect(host.querySelector('#sheet-panel')?.textContent).not.toContain('Unlink');
+      expect(host.querySelector('#sheet-panel')?.textContent).toContain('Unlink');
     }
   }
 );
@@ -1314,20 +1657,21 @@ it('keeps the selected part in place while connecting Sheets and restores focus 
   await click('.part-data-row');
   const selection = host.querySelector('.tracker-entry');
   expect(selection).not.toBeNull();
-  await click('.sheet-trigger');
-  const dialog = host.querySelector<HTMLDialogElement>('dialog.sheet-dialog')!;
+  await click('.team-button');
+  const dialog = host.querySelector<HTMLDialogElement>('dialog.team-dialog')!;
   expect(dialog.open).toBe(true);
   expect(host.querySelector('.tracker-entry')).toBe(selection);
   expect(host.querySelector('.tracker-content')?.hasAttribute('hidden')).toBe(false);
   await named('Choose client JSON…', dialog);
   await named('Sign in with Google', dialog);
   expect(dialog.textContent).toContain('test@example.com');
-  await click('[aria-label="Close Google Sheets"]');
-  expect(document.activeElement).toBe(host.querySelector('.sheet-trigger'));
-  expect(host.querySelector('dialog.sheet-dialog')).toBeNull();
+  await click('[aria-label="Close Team sync"]');
+  expect(document.activeElement).toBe(host.querySelector('.team-button'));
+  expect(host.querySelector('dialog.team-dialog')).toBeNull();
   await click('[data-page="settings"]');
   await named('Setup guide');
   expect(host.querySelector('.sheets-guide')?.textContent).toContain('Check spreadsheet access');
+  expect(host.querySelector('.sheets-guide')?.textContent).not.toContain('Testing access can expire.');
   await named('Set up for a team');
   expect(host.querySelector('.sheets-guide')?.textContent).toContain('Create a desktop client');
 });
@@ -1342,7 +1686,7 @@ it('picks up a team workbook while the tracker is open without connecting a Goog
   api.googleConnect = vi.fn();
   await render(p);
   await click('[data-page="tracker"]');
-  await click('.sheet-trigger');
+  await click('.team-button');
   await act(async () => {
     window.dispatchEvent(new Event('online'));
   });
@@ -1381,7 +1725,7 @@ it('finishes an opted-in cut before switching immediately from a full assembly t
   });
   await render(plane);
   await click('.team-button');
-  await named('Share on GitHub');
+  await named('Sync cuts and STEP files');
   await click('[data-page="tracker"]');
   await click('.part-data-row');
   await click('[aria-label="Increase cut quantity"]');
@@ -1405,7 +1749,7 @@ it('backfills the tracking README on an opted-in sync even without a cut change'
   });
   await render(p);
   await click('.team-button');
-  await named('Share on GitHub');
+  await named('Sync cuts and STEP files');
   expect(api.productionWrite).toHaveBeenCalledTimes(1);
   const unchanged = structuredClone(remote.assembly);
   remote = { ...remote, head: 'legacy', needsReadme: true };
@@ -1447,11 +1791,11 @@ it('publishes only after opting in and merges a concurrent cut while retrying a 
   expect(button.getAttribute('aria-expanded')).toBe('false');
   await click('.team-button');
   expect(button.getAttribute('aria-expanded')).toBe('true');
-  await named('Close', host.querySelector('.team-dialog')!);
+  await click('[aria-label="Close Team sync"]');
   expect(button.getAttribute('aria-expanded')).toBe('false');
   expect(api.productionWrite).not.toHaveBeenCalled();
   await click('.team-button');
-  await named('Share on GitHub');
+  await named('Sync cuts and STEP files');
   expect(remote.assembly?.parts[0].cut).toBe(1);
   await click('[data-page="tracker"]');
   await click('.part-data-row');
@@ -1489,6 +1833,65 @@ it('accepts a signed-in SolidLocker handoff with the exact branch and path', asy
   expect(host.querySelector('[data-testid="viewer"]')?.getAttribute('data-parts')).toBe('2');
 });
 
+it('confirms the loaded team setup under Google Sheets and keeps the linked dialog concise', async () => {
+  const p = project();
+  const spreadsheetId = 'a'.repeat(32);
+  p.googleSheet = {
+    spreadsheetId,
+    title: 'Tracker',
+    url: 'https://docs.google.com/spreadsheets/d/' + spreadsheetId + '/edit',
+    partSheetId: 1,
+    logSheetId: 2,
+    keys: [],
+  };
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  api.githubSignOut = vi.fn(async () => ({ signedIn: false, login: '', canPrepare: true }));
+  vi.mocked(api.googlePrepareTeam).mockResolvedValue(true);
+  api.googleSignIn = vi.fn();
+  await render(p);
+  await click('[data-page="settings"]');
+  const message =
+    'CutPilot has automatically loaded the team’s Google Sheets sign-in settings from GitHub because you’re a member of RU Airborne.';
+  expect(host.querySelector('.accountcard + .team-setup-status')).toBeNull();
+  expect(host.querySelector('.google-settings .sheets-account + .team-setup-status')?.textContent).toBe(
+    message
+  );
+  expect(host.querySelector('.settingsbody > section:first-child + .google-settings h3')?.textContent).toBe(
+    'Google Sheets'
+  );
+  expect(host.querySelector('.team-setup-status svg')).toBeNull();
+  expect(api.googleSignIn).not.toHaveBeenCalled();
+  await click('[data-page="tracker"]');
+  await click('.team-button');
+  const dialog = host.querySelector('dialog.team-dialog')!;
+  expect(dialog.querySelector('.sheets-account + .team-setup-status')?.textContent).toBe(message);
+  expect(dialog.querySelector('.team-setup-status svg')).toBeNull();
+  expect(dialog.querySelector('.team-sheets .sync-actions')).toBeTruthy();
+  expect(dialog.querySelector('.tracker-help')).toBeNull();
+  await click('[aria-label="Close Team sync"]');
+  await click('[data-page="settings"]');
+  await click('.accountcard .accountaction button');
+  expect(host.querySelector('.team-setup-status')).toBeNull();
+});
+
+it('ignores a delayed team setup confirmation after GitHub sign-out', async () => {
+  vi.mocked(api.githubStatus).mockResolvedValue({ signedIn: true, login: 'pilot', canPrepare: true });
+  api.githubSignOut = vi.fn(async () => ({ signedIn: false, login: '', canPrepare: true }));
+  let finish!: (loaded: boolean) => void;
+  api.googlePrepareTeam = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      })
+  );
+  await render(project());
+  await click('[data-page="settings"]');
+  expect(host.querySelector('.team-setup-status')).toBeNull();
+  await click('.accountcard .accountaction button');
+  await act(async () => finish(true));
+  expect(host.querySelector('.team-setup-status')).toBeNull();
+});
+
 it.each(['settings', 'tracker'])(
   'offers Google sign-in without JSON from %s after GitHub sign-in',
   async (page) => {
@@ -1499,9 +1902,13 @@ it.each(['settings', 'tracker'])(
       .mockResolvedValue({ configured: true, signedIn: true, email: 'test@example.com' });
     await render(project());
     await click('[data-page="' + page + '"]');
-    if (page === 'tracker') await click('.sheet-trigger');
+    if (page === 'tracker') await click('.team-button');
     const setup = host.querySelector('.sheets-setup')!;
+    expect(host.querySelector('.team-setup-status')).toBeNull();
     expect(setup.textContent).not.toContain('Choose client JSON');
+    expect(setup.querySelector('.sheets-status')?.textContent).toBe(
+      'Sign in with the Google account that can edit your spreadsheet.'
+    );
     await named('Sign in with Google', setup);
     expect(api.googleSignIn).toHaveBeenCalledOnce();
     expect(api.googleConfigure).not.toHaveBeenCalled();
@@ -1536,10 +1943,8 @@ it('retries placement mismatches with shared STEP and retains the linked Sheet o
   api.googleReport = vi.fn().mockResolvedValue({ spreadsheetId, url: p.googleSheet.url });
   await render(p);
   await click('.team-button');
-  expect(host.querySelector<HTMLInputElement>('.team-dialog input[type=url]')?.value).toContain(
-    spreadsheetId
-  );
-  await named('Load team version');
+  expect(host.querySelector('.sheet-name')?.textContent).toContain(p.googleSheet.title);
+  await named('Sync cuts and STEP files');
   expect(api.githubPrepare).toHaveBeenCalledWith(expect.anything(), p.gitSource!.preparedCommit, true);
   expect(api.googleReport).toHaveBeenCalledWith(
     spreadsheetId,

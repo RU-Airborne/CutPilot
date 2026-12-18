@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Check, ChevronDown, ChevronRight, Folder, List, ListTree, ArrowRight } from 'lucide-react';
 import { GlassSelect } from './GlassSelect';
+import PartNavigation from './PartNavigation';
 import PartThumbnail from './PartThumbnail';
 import { cadReadyForReview, ready, status } from '../model';
-import { partGroups, groupAncestors, type PartGroup } from '../partTree';
+import { partGroups, groupAncestors, visibleGroupParts, type PartGroup } from '../partTree';
 import { useUnits } from '../units';
 import type { Part } from '../types';
 import { stockThickness, thicknessLabel } from '../stock';
@@ -28,10 +29,14 @@ export default function PartsPanel({
   onSelect,
   onFiles,
   waitingForCad = false,
+  navigationEnabled = true,
+  navigationHost,
 }: {
   parts: Part[];
   onFiles?: () => void;
   waitingForCad?: boolean;
+  navigationEnabled?: boolean;
+  navigationHost?: HTMLElement | null;
   selected: string;
   onSelect: (id: string) => void;
 }) {
@@ -112,6 +117,10 @@ export default function PartsPanel({
     );
     return () => cancelAnimationFrame(frame);
   }, [selected, tree, layout]);
+  const order = useMemo(
+    () => (layout === 'tree' ? visibleGroupParts(tree, collapsed) : included).concat(excluded),
+    [tree, included, excluded, layout, collapsed]
+  );
   const filtered = !!query || material !== 'all' || thickness !== 'all' || filter !== 'all';
   const showFiles = !!onFiles && parts.some((p) => p.included) && parts.every((p) => !p.included || ready(p));
   function toggle(key: string) {
@@ -296,6 +305,15 @@ export default function PartsPanel({
             </button>
           )}
         </div>
+      )}
+      {navigationHost && (
+        <PartNavigation
+          host={navigationHost}
+          order={order}
+          selected={selected}
+          onSelect={onSelect}
+          enabled={navigationEnabled}
+        />
       )}
     </section>
   );

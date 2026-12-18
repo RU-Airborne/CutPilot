@@ -4,6 +4,8 @@ const PARTS = 'CutPilot',
   LOG = 'CutPilot cuts';
 const editAdvice = 'Edit directly in CutPilot whenever possible to avoid conflicts.';
 const {
+  BRANCH,
+  MAX_TRACKER_ROWS,
   HEADERS,
   LEGACY_HEADERS,
   MASTER,
@@ -14,40 +16,49 @@ const {
   value,
   sheetKey,
   stockThickness,
+  sheetThickness,
   validThickness,
   checkedPart,
+  grainLabel,
+  grainDirections,
   partRow,
   detectLayout,
   displayFormulas,
+  columnName,
   countFormula,
+  branchCutFormula,
 } = require('./tracker-schema.cjs');
 const { masterFormatRequests, formatMarker, wrappedRowRequests } = require('./tracker-format.cjs');
+const {
+  grainSetup,
+  materialRequests,
+  branchScope,
+  branchHeader,
+  branchRows,
+  updated,
+} = require('./branch-tracker.cjs');
+const logKey = (link, key) => (link.assemblyKey ? link.assemblyKey + ':' + key : key);
+const publicationKey = (link) => 'cutpilot.publication' + (link.assemblyKey ? '.' + link.assemblyKey : '');
+const initialPartRows = BRANCH.headerRow + 2 + 1000; // header, assembly separator and room for 1,000 parts
+const partGrid = (branch) => ({
+  rowCount: initialPartRows,
+  columnCount: branch ? BRANCH.syncedGrain + 1 : HEADERS.length,
+});
+const logGrid = { rowCount: 1000, columnCount: 8 };
 const LOG_HEADERS = ['Event ID', 'Part key', 'Change', 'Recorded at', 'Recorded by'];
 const AGGREGATE =
   '=IFERROR(QUERY(UNIQUE(A2:C),"select Col2, sum(Col3) where Col1 is not null group by Col2 label Col2 \'Part key\', sum(Col3) \'Pieces cut\'",0),"")';
 function trackerTabs(project, sheets = []) {
   const source = project.gitSource;
   if (!source) return { parts: PARTS, log: LOG };
-  // Branches and configurations may use identical part IDs with different quantities.
-  const identity = [
-    source.repository.toLowerCase(),
-    source.branch,
-    source.assembly,
-    source.configuration || '',
-  ];
-  const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-  const name = source.assembly
-    .split('/')
-    .pop()
-    .replace(/\.sld(asm|prt)$/i, '');
-  const label = [name, source.branch]
-    .filter(Boolean)
-    .join(' · ')
+  const scope = branchScope(source),
+    key = scope.branchKey;
+  const label = source.branch
     .replace(/[\[\]:*?\/\\\x00-\x1f]/g, '-')
     .replace(/^'+/, '')
     .slice(0, 74);
   const taken = new Set(sheets.map((s) => s.properties.title.toLowerCase()));
-  let parts = label.replace(/'+$/, '') || 'Assembly';
+  let parts = label.replace(/'+$/, '') || 'Branch';
   if (
     taken.has(parts.toLowerCase()) ||
     taken.has((parts + ' cuts').toLowerCase()) ||
@@ -55,7 +66,7 @@ function trackerTabs(project, sheets = []) {
   ) {
     parts += ' · ' + key.slice(0, 10);
   }
-  return { key, parts, log: parts + ' cuts' };
+  return { scope, key, parts, log: parts + ' cuts' };
 }
 function spreadsheetId(input) {
   if (typeof input !== 'string') throw new Error('Paste a Google Sheets link.');
@@ -68,6 +79,11 @@ function spreadsheetId(input) {
   }
   if (!/^[\w-]{20,150}$/.test(id)) throw new Error('Paste a valid Google Sheets link.');
   return id;
+}
+function operatorLabel(by) {
+  if (typeof by !== 'string' || by.length > 254 || by === 'CutPilot') return '';
+  if (/^[^@,\s]+@[^@,\s]+$/.test(by)) return by;
+  return /^@?[a-z\d][a-z\d-]{0,38}$/i.test(by) ? '@' + by.replace(/^@/, '') : '';
 }
 function checkedEvent(e) {
   if (
@@ -87,20 +103,81 @@ function checkedEvent(e) {
 const oldWarning = 'Computed from the cutting log. Record completed pieces in CutPilot.';
 const countNote =
   'Enter the new total in Pieces cut (M), from 0 to 100000. Cut Status and Remaining recalculate automatically. Date Cut updates on sync. Leave formulas, IDs and headers intact.';
-function writeCell(sheetId, rowIndex, columnIndex, v) {
+function writeCell(sheetId, rowIndex, columnIndex, v, asFormula = false) {
   return {
     updateCells: {
       start: { sheetId, rowIndex, columnIndex },
-      rows: [{ values: [cell(v)] }],
+      rows: [{ values: [asFormula ? formula(v) : cell(v)] }],
       fields: 'userEnteredValue',
     },
   };
 }
-function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, marker) {
-  const rows = [
-    { values: layout.headers.map(cell) },
-    ...parts.map((p, i) => partRow(p, i + 2, logTitle, layout)),
+function initialRequests(
+  parts,
+  partId,
+  logId,
+  logTitle = LOG,
+  layout = MASTER,
+  marker,
+  scope,
+  library = [],
+  tabIndex = 0
+) {
+  const logRequests = [
+    {
+      updateCells: {
+        start: { sheetId: logId, rowIndex: 0, columnIndex: 0 },
+        rows: [{ values: LOG_HEADERS.map(cell) }],
+        fields: 'userEnteredValue',
+      },
+    },
+    {
+      updateCells: {
+        start: { sheetId: logId, rowIndex: 0, columnIndex: 6 },
+        rows: [{ values: [formula(AGGREGATE)] }],
+        fields: 'userEnteredValue',
+      },
+    },
+    {
+      updateSheetProperties: {
+        properties: { sheetId: logId, gridProperties: { frozenRowCount: 1 } },
+        fields: 'gridProperties.frozenRowCount',
+      },
+    },
+    {
+      repeatCell: {
+        range: { sheetId: logId, startRowIndex: 0, endRowIndex: 1 },
+        cell: { userEnteredFormat: { textFormat: { bold: true } } },
+        fields: 'userEnteredFormat.textFormat.bold',
+      },
+    },
+    {
+      autoResizeDimensions: {
+        dimensions: { sheetId: logId, dimension: 'COLUMNS', startIndex: 0, endIndex: 5 },
+      },
+    },
+    {
+      updateDimensionProperties: {
+        range: { sheetId: logId, dimension: 'COLUMNS', startIndex: 6, endIndex: 8 },
+        properties: { hiddenByUser: true },
+        fields: 'hiddenByUser',
+      },
+    },
   ];
+  if (layout === BRANCH)
+    return [
+      ...logRequests,
+      ...branchHeader(partId, tabIndex),
+      ...materialRequests(partId, [], [...library, ...parts.map((p) => p.material)]),
+      ...branchRows(
+        { ...scope, partSheetId: partId },
+        parts,
+        logTitle,
+        BRANCH.headerRow + 1,
+        initialPartRows
+      ),
+    ];
+  const rows = [{ values: layout.headers.map(cell) }, ...parts.map((p) => partRow(p, logTitle, layout))];
   const visible = layout === MASTER ? 15 : 11;
   const legacyValidation = {
     setDataValidation: {
@@ -140,38 +217,7 @@ function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, 
         fields: 'note',
       },
     },
-    {
-      updateCells: {
-        start: { sheetId: logId, rowIndex: 0, columnIndex: 0 },
-        rows: [{ values: LOG_HEADERS.map(cell) }],
-        fields: 'userEnteredValue',
-      },
-    },
-    {
-      updateCells: {
-        start: { sheetId: logId, rowIndex: 0, columnIndex: 6 },
-        rows: [{ values: [formula(AGGREGATE)] }],
-        fields: 'userEnteredValue',
-      },
-    },
-    {
-      updateSheetProperties: {
-        properties: { sheetId: logId, gridProperties: { frozenRowCount: 1 } },
-        fields: 'gridProperties.frozenRowCount',
-      },
-    },
-    {
-      repeatCell: {
-        range: { sheetId: logId, startRowIndex: 0, endRowIndex: 1 },
-        cell: { userEnteredFormat: { textFormat: { bold: true } } },
-        fields: 'userEnteredFormat.textFormat.bold',
-      },
-    },
-    {
-      autoResizeDimensions: {
-        dimensions: { sheetId: logId, dimension: 'COLUMNS', startIndex: 0, endIndex: 5 },
-      },
-    },
+    ...logRequests,
     ...(layout === LEGACY ? [legacyValidation] : masterFormatRequests(partId, marker)),
     {
       updateDimensionProperties: {
@@ -188,13 +234,6 @@ function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, 
           startIndex: visible,
           endIndex: layout.headers.length,
         },
-        properties: { hiddenByUser: true },
-        fields: 'hiddenByUser',
-      },
-    },
-    {
-      updateDimensionProperties: {
-        range: { sheetId: logId, dimension: 'COLUMNS', startIndex: 6, endIndex: 8 },
         properties: { hiddenByUser: true },
         fields: 'hiddenByUser',
       },
@@ -218,12 +257,6 @@ function initialRequests(parts, partId, logId, logTitle = LOG, layout = MASTER, 
 function rowsOf(sheet) {
   return sheet?.data?.[0]?.rowData || [];
 }
-function columnName(count) {
-  let name = '';
-  for (let n = count; n > 0; n = Math.floor((n - 1) / 26))
-    name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
-  return name;
-}
 function assertHeaders(rows, headers, label) {
   if (!headers.every((h, i) => value(rows[0]?.values?.[i]) === h))
     throw new Error(
@@ -236,6 +269,10 @@ function parseSnapshot(meta, grid, ids) {
   const raw = rowsOf(partSheet),
     log = rowsOf(logSheet),
     layout = detectLayout(raw);
+  const branch = layout === BRANCH;
+  const inches = branch || (layout === MASTER && value(raw[0].values[MASTER.thickness]) === 'Thickness (in)');
+  if (branch !== !!ids.assemblyKey) throw new Error('Relink this project to its branch tracker.');
+  const prefix = branch ? ids.assemblyKey + ':' : '';
   assertHeaders(log, LOG_HEADERS, 'The cut log');
   if (log[0]?.values?.[6]?.userEnteredValue?.formulaValue !== AGGREGATE)
     throw new Error('The cutting log total formula was changed. Restore it before syncing.');
@@ -244,7 +281,9 @@ function parseSnapshot(meta, grid, ids) {
     lastCuts = new Map(),
     lastEvent = new Map();
   for (const r of log.slice(1)) {
-    const [id, key, delta] = [0, 1, 2].map((i) => value(r.values?.[i]));
+    const [id, storedKey, delta] = [0, 1, 2].map((i) => value(r.values?.[i]));
+    if (branch && !String(storedKey).startsWith(prefix)) continue;
+    const key = branch ? storedKey.slice(prefix.length) : storedKey;
     if (!id && !key && delta === '') continue;
     if (
       typeof id !== 'string' ||
@@ -270,7 +309,8 @@ function parseSnapshot(meta, grid, ids) {
   const rows = [],
     keys = new Set(),
     oldDisplayRows = [];
-  const editable = layout === MASTER && value(raw[0].values[MASTER.syncedCut]) === HEADERS[MASTER.syncedCut];
+  const editable =
+    branch || (layout === MASTER && value(raw[0].values[MASTER.syncedCut]) === HEADERS[MASTER.syncedCut]);
   if (
     layout === MASTER &&
     !editable &&
@@ -280,73 +320,124 @@ function parseSnapshot(meta, grid, ids) {
     })
   )
     throw new Error('Column U contains other data. Move it to a free column before enabling Pieces cut.');
+  const catalog = branch ? raw.map((r) => value(r?.values?.[BRANCH.catalog])).filter(Boolean) : [];
+  const branchEdits = branch
+    ? grainSetup(ids.partSheetId, raw, partSheet.properties.gridProperties.columnCount)
+    : [];
+  const installingGrain = branchEdits.length > 0;
   const counts = [];
   const oldDisplay = displayFormulas(logSheet.properties.title, true);
-  for (let i = 1; i < raw.length; i++) {
+  let nextRow = (layout.headerRow ?? 0) + 1,
+    lastScope = '';
+  for (let i = nextRow; i < raw.length; i++) {
     const values = raw[i]?.values || [],
       get = (key) => value(values[layout[key]]);
     const id = get('id');
+    if (branch && values.slice(0, BRANCH.catalog).some((c) => c?.userEnteredValue || value(c) !== '')) {
+      nextRow = i + 1;
+      lastScope = get('scope');
+    }
     if (!id) continue;
+    if (branch) {
+      if (!get('scope')) throw new Error('An assembly key is missing. Restore it before syncing.');
+      if (get('scope') !== ids.assemblyKey) continue;
+    }
     const name = String(get('name')),
       revision = String(get('revision') || ''),
-      thickness = get('thickness');
+      rawThickness = get('thickness'),
+      thickness =
+        inches && typeof rawThickness === 'number' ? Number((rawThickness * 25.4).toFixed(9)) : rawThickness;
     if (thickness !== '' && !validThickness(thickness))
-      throw new Error(`${name}: sheet thickness must be a positive number in mm.`);
+      throw new Error(`${name}: sheet thickness must be a positive number in ${inches ? 'inches' : 'mm'}.`);
     const key = sheetKey(id, revision);
     if (keys.has(key)) throw new Error('Duplicate part and revision in the linked sheet.');
     keys.add(key);
     const startingCut = Number(get('baseline')),
-      startingKey = String(get('baselineKey')),
+      startingKey = String(get('baselineKey')).replace(prefix, ''),
       startingDate = String(get('baselineDate'));
     if (!Number.isInteger(startingCut) || startingCut < 0 || startingCut > 100000)
       throw new Error('Invalid starting cut count.');
     const baseline = startingKey === key ? startingCut : 0;
     const logged = baseline + (totals.get(key) || 0);
-    let cut = logged;
-    if (layout === MASTER) {
-      const entry = values[layout.cut]?.userEnteredValue;
-      const oldFormula = !editable && entry?.formulaValue === countFormula(logSheet.properties.title);
-      const displayed = oldFormula ? logged : entry?.numberValue;
-      const synced = editable ? values[layout.syncedCut]?.userEnteredValue?.numberValue : logged;
-      if (![displayed, synced, logged].every((n) => Number.isInteger(n) && n >= 0 && n <= 100000))
-        throw new Error(name + ': enter a whole number from 0 to 100000 in Pieces cut (M).');
-      // M and U move together on app writes. Only their difference is a new sheet edit.
-      cut = logged + displayed - synced;
-      counts.push({ i, key, logged, displayed, synced, cut, oldFormula, prior: lastEvent.get(key) });
-    }
     const quantity = get('required'),
       spare = layout.spare === undefined ? 0 : get('spare');
+    const toggle = branch ? values[BRANCH.status]?.userEnteredValue?.boolValue : undefined;
+    let cut = logged;
+    if (layout !== LEGACY) {
+      const entry = values[layout.cut]?.userEnteredValue;
+      const oldFormula = !editable && entry?.formulaValue === countFormula(logSheet.properties.title);
+      const synced = editable ? values[layout.syncedCut]?.userEnteredValue?.numberValue : logged;
+      const automatic = branch && entry?.formulaValue === branchCutFormula;
+      const displayed = automatic ? synced : oldFormula ? logged : entry?.numberValue;
+      if (![displayed, synced, logged].every((n) => Number.isInteger(n) && n >= 0 && n <= 100000))
+        throw new Error(name + ': enter a whole number from 0 to 100000 in Pieces cut.');
+      // The displayed and synced totals move together on app writes. Only their difference is a new sheet edit.
+      cut = logged + displayed - synced;
+      // A checkbox click replaces its formula. Record only the shortfall and restore
+      // both input formulas atomically with the synced total and cut-log adjustment.
+      if (toggle === true) cut = Math.max(cut, quantity + spare);
+      if (branch && !automatic)
+        branchEdits.push(writeCell(ids.partSheetId, i, BRANCH.cut, branchCutFormula, true));
+      counts.push({ i, key, logged, displayed, synced, cut, oldFormula, prior: lastEvent.get(key) });
+    }
     const p = { id, name, revision, quantity, spare, cut };
     checkedPart(p);
-    const expected = partRow(p, i + 1, logSheet.properties.title, layout);
+    const expected = partRow(p, logSheet.properties.title, layout, ids.assemblyKey);
     let oldStyle = false;
-    for (const field of ['cut', 'remaining', 'key', 'status', 'date']) {
+    for (const field of ['cut', 'remaining', 'key', 'status', 'date', 'operator']) {
       const c = layout[field];
-      if (c === undefined || (field === 'cut' && layout === MASTER)) continue;
+      if (c === undefined || (field === 'cut' && layout !== LEGACY)) continue;
+      if (field === 'status' && typeof toggle === 'boolean') {
+        branchEdits.push(
+          writeCell(ids.partSheetId, i, c, expected.values[c].userEnteredValue.formulaValue, true)
+        );
+        continue;
+      }
       const actual = values[c]?.userEnteredValue?.formulaValue;
       if (actual === expected.values[c].userEnteredValue.formulaValue) continue;
-      if ((field === 'status' || field === 'date') && actual === oldDisplay[field]) {
+      if (!branch && (field === 'status' || field === 'date') && actual === oldDisplay[field]) {
         oldStyle = true;
         continue;
       }
       throw new Error(name + ': a computed tracker formula was changed. Restore the formula before syncing.');
     }
     if (oldStyle) oldDisplayRows.push(i);
+    const grain = branch ? get('grain') : undefined;
+    if (branch && !grainDirections.includes(grain))
+      throw new Error(name + ': choose Parallel, Perpendicular or Free for Grain Direction.');
+    const grainChanged = branch && !installingGrain && grain !== get('syncedGrain');
+    if (grainChanged) branchEdits.push(writeCell(ids.partSheetId, i, BRANCH.syncedGrain, grain));
+    const materialChanged = branch && get('syncedMaterial') !== get('material');
+    if (materialChanged) {
+      if (get('material') && !catalog.includes(get('material')))
+        throw new Error(name + ': choose a material from the dropdown or add it in CutPilot.');
+      branchEdits.push(writeCell(ids.partSheetId, i, BRANCH.syncedMaterial, get('material')));
+    }
+    if (materialChanged || grainChanged)
+      branchEdits.push(writeCell(ids.partSheetId, i, BRANCH.reviewed, false));
     rows.push({
+      ...(branch ? { grain: grain.toLowerCase(), grainLabel: grain, grainAngle: get('grainAngle') } : {}),
       partId: id,
       name,
       revision,
       material: String(get('material')),
       quantity,
       cut,
-      pdfUrl: String(
-        values[layout.pdf]?.hyperlink ||
-          values[layout.pdf]?.userEnteredFormat?.textFormat?.link?.uri ||
-          get('pdf')
-      ),
-      reviewed: layout === LEGACY ? get('reviewed') === true : get('reviewed') === 'Ready',
+      ...(!branch
+        ? {
+            pdfUrl: String(
+              values[layout.pdf]?.hyperlink ||
+                values[layout.pdf]?.userEnteredFormat?.textFormat?.link?.uri ||
+                get('pdf')
+            ),
+          }
+        : {}),
+      reviewed:
+        layout !== MASTER
+          ? !materialChanged && !grainChanged && get('reviewed') === true
+          : get('reviewed') === 'Ready',
       notes: String(get('notes')),
-      ...(layout === MASTER
+      ...(layout !== LEGACY
         ? {
             spare,
             subsystem: String(get('subsystem')),
@@ -401,10 +492,16 @@ function parseSnapshot(meta, grid, ids) {
     events,
     layout,
     metadataIds,
+    catalog,
+    branchEdits,
+    inches,
+    nextRow,
+    lastScope,
+    capacity: partSheet.properties.gridProperties.rowCount,
     counts,
     editable,
     protections: partMeta.protectedRanges || [],
-    publication: partMeta.developerMetadata?.find((m) => m.metadataKey === 'cutpilot.publication'),
+    publication: partMeta.developerMetadata?.find((m) => m.metadataKey === publicationKey(link)),
     oldDisplayRows,
     marker,
     rowSizes,
@@ -470,21 +567,22 @@ function countRequests(snapshot, published) {
       const id =
         'sheet-' +
         createHash('sha256')
-          .update(JSON.stringify([sheetId, key, prior, logged, target]))
+          .update(JSON.stringify([sheetId, logKey(snapshot.link, key), prior, logged, target]))
           .digest('hex');
       adjustments.push({
         values: [
           id,
-          key,
+          logKey(snapshot.link, key),
           target - logged,
           snapshot.syncedAt,
           published?.has(key) ? 'CutPilot' : 'Google Sheets',
         ].map(cell),
       });
     }
-    if (oldFormula || displayed !== target) requests.push(writeCell(sheetId, i, MASTER.cut, target));
+    if (snapshot.layout !== BRANCH && (oldFormula || displayed !== target))
+      requests.push(writeCell(sheetId, i, snapshot.layout.cut, target));
     if (!snapshot.editable || synced !== target)
-      requests.push(writeCell(sheetId, i, MASTER.syncedCut, target));
+      requests.push(writeCell(sheetId, i, snapshot.layout.syncedCut, target));
   }
   if (adjustments.length)
     requests.push({
@@ -493,6 +591,7 @@ function countRequests(snapshot, published) {
   return requests;
 }
 function upgradeFormat(snapshot, published) {
+  if (snapshot.layout === BRANCH) return [...snapshot.branchEdits, ...countRequests(snapshot, published)];
   if (snapshot.layout !== MASTER) return [];
   const sheetId = snapshot.link.partSheetId;
   const requests = [...countRequests(snapshot, published), ...masterFormatRequests(sheetId, snapshot.marker)];
@@ -510,9 +609,27 @@ function upgradeFormat(snapshot, published) {
 }
 // Claim each new revision in the same atomic batch as the append. Two workstations
 // publishing the same new part concurrently cannot create duplicate tracking rows.
-function appendPartRows(snapshot, parts) {
-  if (!parts.length) return [];
+function appendPartRows(snapshot, parts, library = []) {
   const { link, layout, logTitle, metadataIds } = snapshot;
+  if (layout === BRANCH) {
+    const choices = materialRequests(link.partSheetId, snapshot.catalog, [
+      ...library,
+      ...parts.map((p) => p.material),
+    ]);
+    if (!parts.length) return choices;
+    return [
+      ...choices,
+      ...branchRows(
+        link,
+        parts,
+        logTitle,
+        snapshot.nextRow,
+        snapshot.capacity,
+        snapshot.lastScope === link.assemblyKey
+      ),
+    ];
+  }
+  if (!parts.length) return [];
   const requests = parts.map((part) => {
     const key = sheetKey(part.id, part.revision);
     let id =
@@ -537,14 +654,14 @@ function appendPartRows(snapshot, parts) {
   requests.push({
     appendCells: {
       sheetId: link.partSheetId,
-      rows: parts.map((p) => partRow(p, 0, logTitle, layout)),
+      rows: parts.map((p) => partRow(p, logTitle, layout, undefined, snapshot.inches)),
       fields: 'userEnteredValue,userEnteredFormat.textFormat.link',
     },
   });
   return requests;
 }
 
-function planPartUpdates(snapshot, updates, email) {
+function planPartUpdates(snapshot, updates, operator, library = []) {
   if (!Array.isArray(updates) || updates.length > 10000) throw new Error('Invalid pending part updates.');
   const rows = new Map(snapshot.rows.map((row) => [sheetKey(row.partId, row.revision), row]));
   const requests = [],
@@ -600,35 +717,45 @@ function planPartUpdates(snapshot, updates, email) {
         for (const [field, next, current] of fields) {
           if (field === 'required' && next + (row.spare ?? 0) > 100000)
             throw new Error(part.name + ' exceeds 100,000 pieces including spares in Sheets.');
-          if (next !== current)
-            requests.push({
-              updateCells: {
-                start: { sheetId: link.partSheetId, rowIndex: row.rowIndex, columnIndex: layout[field] },
-                rows: [{ values: [cell(next)] }],
-                fields: 'userEnteredValue',
-              },
-            });
+          if (next !== current) requests.push(writeCell(link.partSheetId, row.rowIndex, layout[field], next));
         }
       }
-      receipts.push({ values: [receiptId, key, 0, new Date().toISOString(), email].map(cell) });
+      receipts.push({
+        values: [receiptId, logKey(link, key), 0, new Date().toISOString(), operator].map(cell),
+      });
     }
     if (update.publishReview) {
-      const readiness = (reviewed) => (layout === LEGACY ? reviewed : reviewed ? 'Ready' : 'Not Ready');
+      const readiness = (reviewed) => (layout !== MASTER ? reviewed : reviewed ? 'Ready' : 'Not Ready');
       publish('review-' + (update.reviewId ?? update.id), [
         ['reviewed', readiness(part.reviewed), readiness(row?.reviewed)],
         ['material', part.material, row?.material],
-        ['thickness', stockThickness(part), row?.stockThickness ?? ''],
+        ...(layout === BRANCH
+          ? [
+              ['syncedMaterial', part.material, row?.material],
+              ...(part.grain
+                ? [
+                    ['grain', grainLabel(part), row?.grainLabel],
+                    ['syncedGrain', grainLabel(part), row?.grainLabel],
+                    ['grainAngle', part.grainAngle, row?.grainAngle],
+                  ]
+                : []),
+            ]
+          : []),
+        ['thickness', sheetThickness(part, snapshot.inches), sheetThickness(row ?? {}, snapshot.inches)],
       ]);
     }
-    if (update.quantityId) publish('quantity-' + update.quantityId, [['required', part.quantity, row?.quantity]]);
+    if (update.quantityId)
+      publish('quantity-' + update.quantityId, [['required', part.quantity, row?.quantity]]);
     if (update.nameId) publish('name-' + update.nameId, [['name', part.name, row?.name]]);
     if (update.commentId) publish('comment-' + update.commentId, [['notes', part.notes, row?.notes]]);
   }
-  requests.push(...appendPartRows(snapshot, newParts));
+  requests.unshift(
+    ...appendPartRows(snapshot, newParts, [...library, ...updates.map((u) => u.part.material)])
+  );
   return { requests, receipts, newKeys: new Set(newParts.map((p) => sheetKey(p.id, p.revision))) };
 }
 
-function publicationRequest(sheetId, marker, publication) {
+function publicationRequest(sheetId, marker, publication, metadataKey = 'cutpilot.publication') {
   return marker
     ? {
         updateDeveloperMetadata: {
@@ -640,7 +767,12 @@ function publicationRequest(sheetId, marker, publication) {
     : {
         createDeveloperMetadata: {
           developerMetadata: {
-            metadataKey: 'cutpilot.publication',
+            metadataId:
+              createHash('sha256')
+                .update(metadataKey + '@' + sheetId)
+                .digest()
+                .readUInt32BE() >>> 1 || 1,
+            metadataKey,
             metadataValue: publication,
             location: { sheetId },
             visibility: 'DOCUMENT',
@@ -657,13 +789,13 @@ class GoogleSheets {
       `/spreadsheets/${spreadsheetId(id)}?fields=spreadsheetId,properties(title),sheets(properties,protectedRanges(protectedRangeId,range,description,warningOnly),developerMetadata(metadataId,metadataKey,metadataValue))`
     );
   }
-  async read(link) {
-    const meta = await this.metadata(link.spreadsheetId);
+  async read(link, metadata) {
+    const meta = metadata ?? (await this.metadata(link.spreadsheetId));
     const part = meta.sheets.find((s) => s.properties.sheetId === link.partSheetId)?.properties;
     const log = meta.sheets.find((s) => s.properties.sheetId === link.logSheetId)?.properties;
     if (!part || !log) throw new Error('A linked tracker tab is missing. Relink the spreadsheet.');
     if (
-      part.gridProperties.rowCount > 10001 ||
+      part.gridProperties.rowCount > MAX_TRACKER_ROWS ||
       part.gridProperties.columnCount > 200 ||
       log.gridProperties.rowCount > 50001
     )
@@ -679,7 +811,22 @@ class GoogleSheets {
     );
     params.append('ranges', `${quoted(log.title)}!A1:H${log.gridProperties.rowCount}`);
     const grid = await this.request(`/spreadsheets/${meta.spreadsheetId}?${params}`);
-    return parseSnapshot(meta, grid, { partSheetId: part.sheetId, logSheetId: log.sheetId });
+    const { branchKey, assemblyKey, assemblyTitle } = link;
+    if (assemblyKey) {
+      for (const [role, sheet] of [
+        ['parts', part],
+        ['log', log],
+      ]) {
+        const metadata = meta.sheets.find((s) => s.properties.sheetId === sheet.sheetId).developerMetadata;
+        if (!metadata?.some((m) => m.metadataKey === 'cutpilot.' + role && m.metadataValue === branchKey))
+          throw new Error('The tracker branch changed. Relink this assembly.');
+      }
+    }
+    return parseSnapshot(meta, grid, {
+      partSheetId: part.sheetId,
+      logSheetId: log.sheetId,
+      ...(assemblyKey ? { branchKey, assemblyKey, assemblyTitle } : {}),
+    });
   }
   async readAfterWrite(link) {
     // Appends are concurrent. Size the actual rows returned by Sheets.
@@ -687,11 +834,11 @@ class GoogleSheets {
     const requests = [...snapshot.rowSizes];
     // Reflect concurrent appends without overwriting a new, unprocessed sheet edit.
     for (const { i, displayed, synced, logged } of snapshot.counts) {
-      if (displayed === synced && displayed !== logged)
-        requests.push(
-          writeCell(link.partSheetId, i, MASTER.cut, logged),
-          writeCell(link.partSheetId, i, MASTER.syncedCut, logged)
-        );
+      if (displayed === synced && displayed !== logged) {
+        if (snapshot.layout !== BRANCH)
+          requests.push(writeCell(link.partSheetId, i, snapshot.layout.cut, logged));
+        requests.push(writeCell(link.partSheetId, i, snapshot.layout.syncedCut, logged));
+      }
     }
     if (requests.length)
       await this.request(`/spreadsheets/${link.spreadsheetId}:batchUpdate`, {
@@ -701,7 +848,9 @@ class GoogleSheets {
     return snapshot;
   }
   publicSnapshot(snapshot, acknowledged = [], acknowledgedParts = []) {
-    const rows = snapshot.rows.map(({ rowIndex, startingCut, startingKey, startingDate, ...row }) => row);
+    const rows = snapshot.rows.map(
+      ({ rowIndex, startingCut, startingKey, startingDate, grainLabel, grainAngle, ...row }) => row
+    );
     const parts = new Map(rows.map((row) => [sheetKey(row.partId, row.revision), row]));
     const cuts = [];
     for (const [id, event] of snapshot.events) {
@@ -723,7 +872,19 @@ class GoogleSheets {
   parts(project) {
     const parts = project.parts.filter((p) => p.included).map(checkedPart);
     if (!parts.length || parts.length > 1000) throw new Error('Upload between 1 and 1,000 included parts.');
-    return parts;
+    if (!project.gitSource || !project.cutEvents?.length) return parts;
+    const operators = new Map();
+    for (const e of project.cutEvents) {
+      const name = operatorLabel(e.by);
+      if (e.delta <= 0 || !name) continue;
+      const key = sheetKey(e.partId, e.revision);
+      if (!operators.has(key)) operators.set(key, new Set());
+      operators.get(key).add(name);
+    }
+    return parts.map((p) => ({
+      ...p,
+      operators: p.cut ? [...(operators.get(sheetKey(p.id, p.revision)) || [])].join(', ') : '',
+    }));
   }
   async create(project) {
     this.parts(project);
@@ -732,13 +893,16 @@ class GoogleSheets {
     const meta = await this.request('/spreadsheets', {
       method: 'POST',
       body: {
-        properties: { title: `${title} — CutPilot`, locale: 'en_CA' },
+        properties: {
+          title: `${title} — ${project.gitSource ? 'Progress Tracker' : 'CutPilot'}`,
+          locale: 'en_CA',
+        },
         sheets: [
           {
             properties: {
               sheetId: 1,
               title: parts,
-              gridProperties: { rowCount: 1001, columnCount: HEADERS.length },
+              gridProperties: partGrid(project.gitSource),
             },
           },
           {
@@ -746,7 +910,7 @@ class GoogleSheets {
               sheetId: 2,
               title: log,
               hidden: !!project.gitSource,
-              gridProperties: { rowCount: 1000, columnCount: 8 },
+              gridProperties: logGrid,
             },
           },
         ],
@@ -760,11 +924,7 @@ class GoogleSheets {
       );
     }
   }
-  async connect(input, project, created = false) {
-    const id = spreadsheetId(input),
-      parts = this.parts(project),
-      meta = await this.metadata(id);
-    const tabs = trackerTabs(project, created ? [] : meta.sheets);
+  findTabs(meta, tabs, created = false) {
     const findTab = (role) => {
       const marked = tabs.key
         ? meta.sheets.filter((s) =>
@@ -774,14 +934,42 @@ class GoogleSheets {
           )
         : [];
       if (marked.length > 1)
-        throw new Error('Duplicate assembly tabs. Remove the duplicate copy before linking.');
+        throw new Error('Duplicate branch tabs. Remove the duplicate copy before linking.');
       if (tabs.key && !created) return marked[0]?.properties;
       return meta.sheets.find((s) => s.properties.title === tabs[role])?.properties;
     };
-    let part = findTab('parts'),
+    const part = findTab('parts'),
       log = findTab('log');
     if (!!part !== !!log)
       throw new Error('Only one CutPilot tab exists. Rename the old tab or choose another spreadsheet.');
+    return { part, log };
+  }
+  // Opening a repository may discover an existing tracker, but never creates tabs
+  // or uploads local CAD data. Only an explicit link can add an assembly.
+  async find(input, source) {
+    const id = spreadsheetId(input);
+    const tabs = trackerTabs({ gitSource: source });
+    if (!tabs.key) throw new Error('Choose a repository first.');
+    const meta = await this.metadata(id);
+    const { part, log } = this.findTabs(meta, tabs);
+    if (!part) return null;
+    const snapshot = await this.read(
+      {
+        spreadsheetId: id,
+        partSheetId: part.sheetId,
+        logSheetId: log.sheetId,
+        ...tabs.scope,
+      },
+      meta
+    );
+    return snapshot.rows.length ? this.publicSnapshot(snapshot) : null;
+  }
+  async connect(input, project, created = false) {
+    const id = spreadsheetId(input),
+      parts = this.parts(project),
+      meta = await this.metadata(id);
+    const tabs = trackerTabs(project, created ? [] : meta.sheets);
+    let { part, log } = this.findTabs(meta, tabs, created);
     const requests = [];
     if (!part) {
       const next = Math.max(...meta.sheets.map((s) => s.properties.sheetId), 0) + 1;
@@ -790,10 +978,13 @@ class GoogleSheets {
       requests.push(
         {
           addSheet: {
-            properties: { ...part, gridProperties: { rowCount: 1001, columnCount: HEADERS.length } },
+            properties: {
+              ...part,
+              gridProperties: partGrid(project.gitSource),
+            },
           },
         },
-        { addSheet: { properties: { ...log, gridProperties: { rowCount: 1000, columnCount: 8 } } } }
+        { addSheet: { properties: { ...log, gridProperties: logGrid } } }
       );
     } else {
       // A cleared header does not make an existing tracker empty. Inspect both
@@ -812,12 +1003,32 @@ class GoogleSheets {
           spreadsheetId: id,
           partSheetId: part.sheetId,
           logSheetId: log.sheetId,
+          ...tabs.scope,
         });
         if (!tabs.key && !parts.some((p) => snapshot.link.keys.includes(sheetKey(p.id, p.revision))))
           throw new Error(
             'This tracker has no matching part IDs and revisions. Open the matching CutPilot project or create a new sheet.'
           );
-        const upgrade = upgradeFormat(snapshot);
+        if (tabs.key && !snapshot.rows.length) {
+          if (snapshot.events.size)
+            throw new Error(
+              'The assembly has a cutting history but no part rows. Restore its rows before linking.'
+            );
+          await this.request(`/spreadsheets/${id}:batchUpdate`, {
+            method: 'POST',
+            body: {
+              requests: [
+                ...snapshot.branchEdits,
+                ...appendPartRows(snapshot, parts, project.materialChoices),
+              ],
+            },
+          });
+          return this.publicSnapshot(await this.readAfterWrite(snapshot.link));
+        }
+        const upgrade = [
+          ...upgradeFormat(snapshot),
+          ...appendPartRows(snapshot, [], project.materialChoices),
+        ];
         if (upgrade.length)
           await this.request(`/spreadsheets/${id}:batchUpdate`, {
             method: 'POST',
@@ -825,6 +1036,8 @@ class GoogleSheets {
           });
         return this.publicSnapshot(upgrade.length ? await this.readAfterWrite(snapshot.link) : snapshot);
       }
+      if (tabs.key && !created)
+        throw new Error('This branch tracker was cleared. Restore it or create a new spreadsheet.');
       if (part.gridProperties.columnCount < HEADERS.length)
         requests.push({
           updateSheetProperties: {
@@ -877,21 +1090,34 @@ class GoogleSheets {
         part.sheetId,
         log.sheetId,
         log.title,
-        MASTER,
-        formatMarker(meta.sheets.find((s) => s.properties.sheetId === part.sheetId))
+        tabs.key ? BRANCH : MASTER,
+        formatMarker(meta.sheets.find((s) => s.properties.sheetId === part.sheetId)),
+        tabs.scope,
+        project.materialChoices,
+        meta.sheets.filter((s) => s.developerMetadata?.some((m) => m.metadataKey === 'cutpilot.parts')).length
       )
     );
     await this.request(`/spreadsheets/${id}:batchUpdate`, { method: 'POST', body: { requests } });
     return this.publicSnapshot(
-      await this.readAfterWrite({ spreadsheetId: id, partSheetId: part.sheetId, logSheetId: log.sheetId })
+      await this.readAfterWrite({
+        spreadsheetId: id,
+        partSheetId: part.sheetId,
+        logSheetId: log.sheetId,
+        ...tabs.scope,
+      })
     );
   }
-  async sync(link, pending, email, partUpdates = []) {
+  async sync(link, pending, operator, partUpdates = []) {
     if (!Array.isArray(pending) || pending.length > 10000)
       throw new Error('Invalid pending cutting updates.');
     const snapshot = await this.read(link),
       unique = new Map();
-    const { requests, receipts, newKeys } = planPartUpdates(snapshot, partUpdates, email);
+    const { requests, receipts, newKeys } = planPartUpdates(
+      snapshot,
+      partUpdates,
+      operator,
+      link.materialChoices
+    );
     requests.unshift(...upgradeFormat(snapshot));
     for (const raw of pending) {
       const event = checkedEvent(raw),
@@ -915,11 +1141,19 @@ class GoogleSheets {
     }
     const missing = [...unique.values()].filter((e) => !snapshot.events.has(e.id));
     const rows = missing.map((e) => ({
-      values: [e.id, sheetKey(e.partId, e.revision), e.delta, e.at, email].map(cell),
+      values: [
+        e.id,
+        logKey(link, sheetKey(e.partId, e.revision)),
+        e.delta,
+        e.at,
+        operatorLabel(e.by) || operator,
+      ].map(cell),
     }));
     rows.push(...receipts);
     if (rows.length)
       requests.push({ appendCells: { sheetId: link.logSheetId, rows, fields: 'userEnteredValue' } });
+    if (requests.length && snapshot.layout === BRANCH && !newKeys.size)
+      requests.push(updated(link.partSheetId));
     if (requests.length)
       await this.request(`/spreadsheets/${link.spreadsheetId}:batchUpdate`, {
         method: 'POST',
@@ -950,13 +1184,27 @@ class GoogleSheets {
     const id = spreadsheetId(input),
       meta = await this.metadata(id),
       tabs = trackerTabs(project);
-    const marked = (role) =>
+    // Keep previously published trackers readable without migrating live data.
+    const source = project.gitSource;
+    const oldKey = createHash('sha256')
+      .update(
+        JSON.stringify([
+          source.repository.toLowerCase(),
+          source.branch,
+          source.assembly,
+          source.configuration || '',
+        ])
+      )
+      .digest('hex');
+    const marked = (role, key = tabs.key) =>
       meta.sheets.filter((s) =>
-        s.developerMetadata?.some((m) => m.metadataKey === 'cutpilot.' + role && m.metadataValue === tabs.key)
+        s.developerMetadata?.some((m) => m.metadataKey === 'cutpilot.' + role && m.metadataValue === key)
       );
-    const partsTabs = marked('parts'),
-      logs = marked('log'),
-      found = marked('report');
+    const legacy = !marked('parts').length && !marked('log').length;
+    const key = legacy ? oldKey : tabs.key;
+    const partsTabs = marked('parts', key),
+      logs = marked('log', key),
+      found = marked('report', oldKey);
     if (partsTabs.length || logs.length) {
       if (partsTabs.length !== 1 || logs.length !== 1)
         throw new Error('Missing or duplicate CutPilot tabs for this assembly. Check the spreadsheet.');
@@ -965,6 +1213,7 @@ class GoogleSheets {
           spreadsheetId: id,
           partSheetId: part.properties.sheetId,
           logSheetId: logs[0].properties.sheetId,
+          ...(legacy ? {} : tabs.scope),
         };
       if (!preview) {
         const publication = randomUUID();
@@ -976,18 +1225,28 @@ class GoogleSheets {
         const missing = this.parts(project).filter(
           (p) => !snapshot.link.keys.includes(sheetKey(p.id, p.revision))
         );
-        const requests = [...upgradeFormat(snapshot), ...appendPartRows(snapshot, missing)];
+        const requests = [
+          ...upgradeFormat(snapshot),
+          ...appendPartRows(snapshot, missing, project.materialChoices),
+        ];
         if (requests.length)
           await this.request('/spreadsheets/' + id + ':batchUpdate', { method: 'POST', body: { requests } });
         return snapshot.link;
       }
       const result =
-        preview === true ? this.publicSnapshot(await this.read(link)) : await this.sync(link, [], '');
+        preview === true
+          ? this.publicSnapshot(await this.read(link))
+          : await this.sync({ ...link, materialChoices: project.materialChoices }, [], '');
       const publication = part.developerMetadata.find(
-        (m) => m.metadataKey === 'cutpilot.publication'
+        (m) => m.metadataKey === publicationKey(link)
       )?.metadataValue;
+      if (link.assemblyKey && !result.rows.length) {
+        if (preview === true) throw new Error('Publish a report for this assembly first.');
+        return { spreadsheetId: id, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit' };
+      }
       const rows = result.rows.map(
-        ({ partId, revision, name, material, stockThickness, quantity, spare, cut, notes }) => ({
+        ({ partId, revision, name, material, grain, stockThickness, quantity, spare, cut, notes }) => ({
+          ...(grain ? { grain } : {}),
           partId,
           revision,
           name,
@@ -1145,6 +1404,11 @@ class GoogleSheets {
       requests = [],
       newParts = [];
     let snapshot = await this.read(link);
+    if (snapshot.layout === BRANCH) {
+      if (!project.gitSource || branchScope(project.gitSource).assemblyKey !== link.assemblyKey)
+        throw new Error('Relink this assembly before uploading.');
+      requests.push(updated(link.partSheetId));
+    }
     if (snapshot.layout === LEGACY) {
       if (snapshot.hasExtraColumns || snapshot.hasUntrackedRows)
         throw new Error(
@@ -1205,7 +1469,11 @@ class GoogleSheets {
       ? new Map(parts.map((p) => [sheetKey(p.id, p.revision), p.cut]))
       : undefined;
     requests.push(...upgradeFormat(snapshot, published));
-    if (publication) requests.push(publicationRequest(link.partSheetId, snapshot.publication, publication));
+    const appendIndex = requests.length;
+    if (publication)
+      requests.push(
+        publicationRequest(link.partSheetId, snapshot.publication, publication, publicationKey(link))
+      );
     const existing = new Map(snapshot.rows.map((r) => [sheetKey(r.partId, r.revision), r]));
     for (const p of parts) {
       const row = existing.get(sheetKey(p.id, p.revision));
@@ -1214,19 +1482,39 @@ class GoogleSheets {
         continue;
       }
       // The sheet owns its drawing link. Leave that cell, comments and cut totals alone on upload.
-      const values = partRow(p, 0, snapshot.logTitle).values;
-      for (const [start, end] of [
-        ...(publication
+      const values = partRow(p, snapshot.logTitle, snapshot.layout, link.assemblyKey, snapshot.inches).values;
+      if (snapshot.layout === BRANCH)
+        requests.push(writeCell(link.partSheetId, row.rowIndex, BRANCH.syncedGrain, grainLabel(p)));
+      const spans =
+        snapshot.layout === BRANCH
           ? [
-              [MASTER.name, MASTER.subsystem],
-              [MASTER.notes, MASTER.notes + 1],
+              [BRANCH.required, BRANCH.spare + 1],
+              [BRANCH.material, BRANCH.grainAngle + 1],
+              [BRANCH.syncedMaterial, BRANCH.syncedMaterial + 1],
+              [BRANCH.reviewed, BRANCH.reviewed + 1],
+              [BRANCH.revision, BRANCH.revision + 1],
+              [BRANCH.cadFile, BRANCH.subsystem + 1],
+              ...(publication
+                ? [
+                    [BRANCH.name, BRANCH.name + 1],
+                    [BRANCH.notes, BRANCH.notes + 1],
+                    [BRANCH.baselineOperators, BRANCH.baselineOperators + 1],
+                  ]
+                : []),
             ]
-          : []),
-        [MASTER.subsystem, MASTER.pdf],
-        [MASTER.material, MASTER.material + 1],
-        [10, 12],
-        [14, 15],
-      ])
+          : [
+              ...(publication
+                ? [
+                    [MASTER.name, MASTER.subsystem],
+                    [MASTER.notes, MASTER.notes + 1],
+                  ]
+                : []),
+              [MASTER.subsystem, MASTER.pdf],
+              [MASTER.material, MASTER.material + 1],
+              [10, 12],
+              [14, 15],
+            ];
+      for (const [start, end] of spans)
         requests.push({
           updateCells: {
             start: { sheetId: link.partSheetId, rowIndex: row.rowIndex, columnIndex: start },
@@ -1235,7 +1523,14 @@ class GoogleSheets {
           },
         });
     }
-    requests.push(...appendPartRows(snapshot, newParts));
+    requests.splice(
+      appendIndex,
+      0,
+      ...appendPartRows(snapshot, newParts, [
+        ...(project.materialChoices || []),
+        ...parts.map((p) => p.material),
+      ])
+    );
     if (requests.length)
       await this.request(`/spreadsheets/${link.spreadsheetId}:batchUpdate`, {
         method: 'POST',
@@ -1251,6 +1546,7 @@ module.exports = {
   partRow,
   initialRequests,
   parseSnapshot,
+  BRANCH,
   HEADERS,
   LEGACY_HEADERS,
   MASTER,

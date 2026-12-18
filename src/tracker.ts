@@ -144,6 +144,7 @@ export function previewTracker(
       continue;
     }
     const patch: Partial<Part> = { quantity, cut };
+    if (report && row.grain !== undefined && row.grain !== before.grain) patch.grain = row.grain;
     if (report && row.stockThickness !== undefined && row.stockThickness !== stockThickness(before))
       patch.stockThickness = row.stockThickness;
     if (row.spare !== undefined && spare !== (before.spare ?? 0)) patch.spare = spare;

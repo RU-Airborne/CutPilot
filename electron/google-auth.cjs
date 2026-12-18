@@ -9,6 +9,7 @@ const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 class GoogleAccount {
   constructor(directory, safeStorage, openExternal, options = {}) {
     this.resolveClient = options.resolveClient;
+    this.isTeamMember = options.isTeamMember;
     this.file = path.join(directory, 'google-account.enc');
     this.safeStorage = safeStorage;
     this.openExternal = openExternal;
@@ -43,12 +44,41 @@ class GoogleAccount {
     const d = await this.load();
     return { configured: !!d.client, signedIn: !!d.tokens?.refresh_token, email: d.email || '' };
   }
+  // Keep a verified setup in memory for this GitHub session. Only an explicit
+  // Google sign-in can open a browser or save OAuth credentials.
+  clearTeamSetup() {
+    this.teamLookup?.abort();
+    this.teamLookup = undefined;
+    this.teamClient = undefined;
+  }
+  async prepareTeamSetup() {
+    if (this.teamClient) return true;
+    this.teamLookup?.abort();
+    const lookup = new AbortController();
+    this.teamLookup = lookup;
+    try {
+      const data = await this.load();
+      if (data.client && !data.team) return false;
+      if (!(await this.isTeamMember(lookup.signal))) return false;
+      lookup.signal.throwIfAborted();
+      const client = data.client ?? (await this.resolveClient(lookup.signal));
+      lookup.signal.throwIfAborted();
+      this.teamClient = client;
+      return true;
+    } catch {
+      // Missing organization permissions or a network failure should never block GitHub.
+      return false;
+    } finally {
+      if (this.teamLookup === lookup) this.teamLookup = undefined;
+    }
+  }
   async configure(json) {
     const client = desktopClient(json);
     this.cancel?.();
     this.oauth = null;
     const next = { client };
     await this.persist(next);
+    this.clearTeamSetup();
     this.data = next;
     return this.status();
   }
@@ -56,7 +86,7 @@ class GoogleAccount {
     const d = await this.load();
     if (this.cancel) throw new Error('Google sign-in is already open.');
     if (!this.safeStorage.isEncryptionAvailable()) throw new Error('Secure account storage is unavailable.');
-    let credentials = d.client;
+    let credentials = d.client ?? this.teamClient;
     if (!credentials) {
       if (!this.resolveClient) throw new Error('Configure Google sign-in in Settings first.');
       const controller = new AbortController();

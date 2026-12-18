@@ -70,14 +70,6 @@ function render(view: 'files' | 'tracker', select = vi.fn(), exportParts = vi.fn
           onChange={() => {}}
           run={async (_label, work) => work()}
           onNotice={() => {}}
-          account={{ configured: false, signedIn: false, email: '' }}
-          onAccount={() => {}}
-          onSnapshot={() => {}}
-          sync={async () => true}
-          syncing={false}
-          syncError=""
-          lastSync=""
-          onDisconnect={() => {}}
         />
       )
     )
@@ -165,7 +157,7 @@ it('separates tracker cut and uncut lists without losing partly cut items or spa
   act(() => queue('Cut ').click());
   expect(names()).toEqual(['Loose plate']);
   expect(host.querySelector('.cut-status.cut')).not.toBeNull();
-  expect(host.querySelector('.tracker-header button')?.textContent).toBe('Export XLSX');
+  expect(host.querySelector('.tracker-import')?.textContent).toBe('Import CSV / XLSX');
 });
 it('selects a tracker part once from any cell and keeps folder clicks separate', () => {
   const select = vi.fn();

@@ -1,5 +1,6 @@
 import { queueCarriedRows } from './sheets';
 import { sameCut } from './cutComparison';
+import { selectTaperProfile, taperMode, teamTaperMode } from './taper';
 import type { CutHistory, GitSnapshot, Part, Project } from './types';
 import { spareCount } from './quantities';
 import { stockThickness } from './stock';
@@ -110,7 +111,9 @@ export function reconcileGitProject(current: Project, prepared: Project): Projec
   const history: CutHistory[] = [],
     consumed = new Set<string>(),
     parts: Part[] = [];
-  for (const fresh of prepared.parts) {
+  const teamMode = teamTaperMode(current);
+  for (const raw of prepared.parts) {
+    const fresh = teamMode ? selectTaperProfile(raw, teamMode) : raw;
     const exact = current.parts.filter(
       (old) => old.git?.key === fresh.git?.key && old.git?.geometry === fresh.git?.geometry
     );
@@ -176,8 +179,10 @@ export function reconcileGitProject(current: Project, prepared: Project): Projec
       const metadata = Object.fromEntries(retained.map((k) => [k, old[k]]));
       const quantity =
         old.quantity === (old.instances?.length || 1) * copies ? own.length * copies : old.quantity;
+      const matched =
+        current.teamBase && old.profileOptions ? selectTaperProfile(fresh, taperMode(old)) : fresh;
       parts.push({
-        ...fresh,
+        ...matched,
         ...metadata,
         id,
         allocationId: old.allocationId,

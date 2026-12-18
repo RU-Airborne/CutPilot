@@ -22,6 +22,9 @@ export default defineConfig(({ command, isPreview }) => {
     html: nonce ? { cspNonce: nonce } : undefined,
     base: './',
     server: { host: '127.0.0.1', port: 1420, strictPort: true },
-    build: { chunkSizeWarningLimit: 700 },
+    build: {
+      chunkSizeWarningLimit: 700,
+      rollupOptions: { output: { manualChunks: { three: ['three'] } } },
+    },
   };
 });

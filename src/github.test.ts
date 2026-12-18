@@ -149,7 +149,10 @@ describe('Assembly copies and nested cuts', () => {
     const local = { ...child, linkedSheet: true };
     const team = structuredClone(child);
     team.parts[0].cut = 0;
-    for (const sources of [[local, team], [team, local]]) {
+    for (const sources of [
+      [local, team],
+      [team, local],
+    ]) {
       const credited = withSubassemblyCuts(full, sources);
       expect(credited.parts.map((p) => p.cut)).toEqual([1, 1]);
       expect(withSubassemblyCuts(credited, sources)).toBe(credited);
@@ -589,6 +592,43 @@ it('requires comparison when thickness changes and keeps it through another refr
   expect(reconcileGitProject(next, fresh).parts[0].previousCut).toEqual(next.parts[0].previousCut);
 });
 describe('shared manufacturing state', () => {
+  it('keeps cut PDFs, profile geometry and local file paths out of the shared progress document', () => {
+    const p = project();
+    p.parts[0].pdfUrl = 'file:///private/example.pdf';
+    p.source = '/private/project.step';
+    p.parts[0].cadUrl = 'file:///private/cad.sldasm';
+    const data = JSON.stringify(production(p));
+    expect(data).not.toMatch(/private|pdfUrl|cadUrl|vertices|loops|\.pdf/i);
+    expect(production(p).parts[0].cut).toBe(2);
+  });
+  it('selects the verified team outline per part and keeps it on CAD refresh', () => {
+    const local = project();
+    for (const p of local.parts) {
+      p.profileOptions = {
+        side: { ...p.profile!, method: 'side-view' },
+        larger: { ...p.profile!, method: 'larger-face' },
+        smaller: { ...p.profile!, method: 'smaller-face' },
+      };
+      p.profile = p.profileOptions.larger;
+    }
+    const shared = production(local);
+    shared.parts[0].mode = 'side';
+    shared.parts[1].mode = 'smaller';
+    const joined = receive(local, shared);
+    expect(joined.parts[0].profile).toBe(local.parts[0].profileOptions!.side);
+    expect(joined.parts[1].profile).toBe(local.parts[1].profileOptions!.smaller);
+    expect(joined.parts[0].issue).toContain('side view');
+    expect(joined.parts[0].reviewed).toBe(true);
+    expect(local.parts[0].profile!.method).toBe('larger-face');
+    expect(production(joined)).toEqual(shared);
+    const refreshed = reconcileGitProject(joined, structuredClone(local));
+    expect(refreshed.parts.map((p) => p.profile?.method)).toEqual(['side-view', 'smaller-face']);
+    expect(refreshed.parts.map((p) => p.cut)).toEqual([2, 2]);
+    shared.parts[0].mode = 'constructor';
+    expect(() => receive(local, shared)).toThrow('Invalid team profile');
+    shared.parts[0].mode = '';
+    expect(() => receive(local, shared)).toThrow('tapered profiles');
+  });
   it('combines independent fields and concurrent cuts without replaying an acknowledged event', () => {
     const p = project(),
       base = production(p);

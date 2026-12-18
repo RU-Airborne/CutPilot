@@ -3,6 +3,7 @@ import GoogleSetup from './GoogleSetup';
 import { Folder, Github } from 'lucide-react';
 import { FilterBar } from './FilterBar';
 import { useUnits } from '../units';
+import { teamTaperMode } from '../taper';
 import type { Theme } from '../theme';
 import type { GoogleStatus, GitHubStatus, Project, TaperMode } from '../types';
 import { SplashGallery } from './SplashGallery';
@@ -24,12 +25,14 @@ export default function Settings({
   onGoogleSignOut,
   onGoogleHelp,
   github,
+  teamSetupLoaded,
   project,
   onGitHubSignIn,
   onGitHubSignOut,
   onAuto,
 }: {
   github: GitHubStatus;
+  teamSetupLoaded: boolean;
   project: Project;
   onGitHubSignIn: () => void;
   onGitHubSignOut: () => void;
@@ -48,6 +51,7 @@ export default function Settings({
   onGoogleHelp: (url: string) => void;
 }) {
   const { units, setUnits } = useUnits();
+  const teamTaper = teamTaperMode(project);
   return (
     <section className="settingspage" aria-labelledby="settings-title">
       <SettingsHeader />
@@ -78,6 +82,17 @@ export default function Settings({
               </button>
             </div>
           </div>
+        </section>
+        <section className="setupsection google-settings">
+          <GoogleSetup
+            account={account}
+            githubSignedIn={github.signedIn}
+            teamSetupLoaded={teamSetupLoaded}
+            onConfigure={onGoogleConfigure}
+            onSignIn={onGoogleSignIn}
+            onSignOut={onGoogleSignOut}
+            onHelp={onGoogleHelp}
+          />
         </section>
         {project.gitSource && (
           <section className="setupsection">
@@ -154,10 +169,15 @@ export default function Settings({
         <section className="setupsection settingsplit">
           <div className="settingtext">
             <h3>Tapered parts</h3>
+            {teamTaper !== undefined && (
+              <p className="muted">
+                {teamTaper === null && 'Profiles vary by part. '}Changes apply to this team assembly.
+              </p>
+            )}
           </div>
           <FilterBar
             ariaLabel="Tapered part profile"
-            value={taper}
+            value={teamTaper === undefined ? taper : teamTaper}
             onChange={onTaper}
             options={[
               { value: 'larger', label: 'Keep larger' },
@@ -172,16 +192,6 @@ export default function Settings({
             <p className="muted">Default per material group</p>
           </div>
           <QuantityInput label="Spare amount" min={0} max={1000} value={spare} onCommit={onSpare} />
-        </section>
-        <section className="setupsection google-settings">
-          <GoogleSetup
-            account={account}
-            githubSignedIn={github.signedIn}
-            onConfigure={onGoogleConfigure}
-            onSignIn={onGoogleSignIn}
-            onSignOut={onGoogleSignOut}
-            onHelp={onGoogleHelp}
-          />
         </section>
         {import.meta.env.DEV && <SplashGallery theme={theme} onPreview={onPreview} />}
       </div>

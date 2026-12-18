@@ -1,7 +1,6 @@
 .sheets-account,
 .sheets-actions,
-.sheets-status,
-.sheet-dialog header {
+.sheets-status {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -25,8 +24,7 @@
   flex: 1 1 235px;
   min-width: 0;
 }
-.sheets-status,
-.sheet-dialog header small {
+.sheets-status {
   font-size: 0.86rem;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -44,7 +42,7 @@
   flex-wrap: wrap;
 }
 .sheets-actions button,
-.sheet-dialog button {
+.sync-section button {
   min-height: 34px;
   font-size: 0.85rem;
 }
@@ -104,7 +102,7 @@
 }
 .sheets-guide li p,
 .guide-note,
-.sheet-dialog .tracker-help {
+.team-sheets .tracker-help {
   color: var(--muted);
   margin: 3px 0 0;
   font-size: 0.86rem;
@@ -138,96 +136,63 @@
 .guide-note .guide-link {
   display: flex;
 }
-.modal.sheet-dialog {
-  width: min(530px, 92vw);
-  max-height: 88vh;
-  padding: 22px 24px;
-}
-.sheet-dialog header {
-  margin-bottom: 18px;
-}
-.sheet-dialog header h2 {
-  font-size: 1.3rem;
-  line-height: 1.25;
-}
-.sheet-dialog header button {
-  margin-left: auto;
-  align-self: start;
-  padding: 5px;
-  min-height: 28px;
-  border: 0;
-}
-.sheet-dialog fieldset {
-  border: none;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-}
-.sheet-dialog .sheets-setup {
-  padding: 14px 16px;
-  margin-bottom: 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--muted) 6%, transparent);
-}
-.sheet-dialog .sheets-status {
-  color: var(--text);
-}
-.sheet-dialog .sheets-account {
-  gap: 10px;
-}
-.sheet-dialog header h2 {
-  margin: 0;
-}
-.sheet-dialog .tracker-help {
-  margin: 0;
-}
-.sheet-dialog .tracker-connection label {
-  color: var(--text);
-}
-.sheet-dialog .sheets-actions {
-  flex: 1 0 auto;
-  max-width: 100%;
-}
-.sheet-dialog .sheets-actions .guide-toggle {
-  margin-right: auto;
-}
-.sheet-dialog .tracker-connection,
-.sheet-dialog .google-connected-actions {
-  display: flex;
-  align-items: stretch;
-  gap: 9px;
-  flex-wrap: wrap;
-  margin-top: 16px;
-}
-.sheet-dialog .tracker-connection label {
-  display: grid;
-  gap: 6px;
-  flex: 1 0 100%;
-  min-width: 0;
-  margin-bottom: 6px;
-  font-size: 0.86rem;
-  font-weight: 500;
-}
-.sheet-dialog .tracker-connection input {
-  padding: 9px 10px;
-  font-weight: 400;
-}
-.sheet-dialog .tracker-connection button {
-  flex: 1 1 auto;
-}
-.sheet-dialog .google-connected-actions button {
-  flex: 1 1 41%;
-}
-.sheet-dialog .sheet-sync-state {
+.team-sheets .sync-heading > svg {
   color: var(--success);
 }
-.sheet-dialog .sheet-sync-state.sync-error {
-  color: var(--amber);
+.team-sheets fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
 }
-.sheet-dialog [role='alert'] {
-  color: var(--error);
+.team-sheets .sheets-setup {
+  margin: 10px 0 12px;
+}
+.team-sheets .sheets-status {
+  color: var(--text);
+}
+.team-sheets .sheets-actions {
+  max-width: 100%;
+}
+.team-sheets .team-setup-status {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.sheet-url {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+  font-size: 0.86rem;
+}
+.sheet-url input {
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+  padding: 8px;
+}
+.sheet-url input[readonly] {
+  color: var(--muted);
+}
+.sheet-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  font-size: 0.88rem;
   overflow-wrap: anywhere;
+}
+.sheet-name small {
+  color: var(--muted);
+  margin-left: auto;
+}
+.unlink-confirm {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+}
+.unlink-confirm button:last-child {
+  color: var(--error);
 }
 @media (prefers-reduced-motion: reduce) {
   .sheets-guide {

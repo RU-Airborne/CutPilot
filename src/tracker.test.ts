@@ -116,3 +116,10 @@ describe('tracker imports', () => {
     expect(result.changes[0].id).toBe('tail');
   });
 });
+
+it('previews a branch report grain edit without changing the reference angle', () => {
+  const p = fresh();
+  Object.assign(p.parts[0], { grain: 'parallel', grainAngle: 35, reviewed: true });
+  const preview = previewTracker(p, [row(p, { partId: p.parts[0].id, grain: 'free' })], false, true);
+  expect(preview.changes[0].after).toMatchObject({ grain: 'free', grainAngle: 35, reviewed: false });
+});

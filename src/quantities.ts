@@ -46,6 +46,11 @@ export function splitMaterial(
   newId: string = crypto.randomUUID()
 ): Project {
   const source = project.parts.find((part) => part.id === id);
+  if (
+    source?.sourceStale ||
+    (project.gitSource && project.gitSource.commit !== project.gitSource.preparedCommit)
+  )
+    throw new Error('Wait for the CAD update before splitting material groups.');
   if (source?.previousCut) throw new Error('Compare previous cuts before splitting this part.');
   const selected = new Set(selectedIds),
     instances = source?.instances;

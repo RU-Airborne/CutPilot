@@ -9,6 +9,8 @@ function sheetPart(part: Part): SheetPart {
     name: part.name,
     revision: part.revision,
     material: part.material,
+    grain: part.grain,
+    grainAngle: part.grainAngle,
     stockThickness: stockThickness(part),
     quantity: part.quantity,
     spare: part.spare,
@@ -82,18 +84,30 @@ export function queueCarriedRows(project: Project, parts: Part[]) {
   return updates;
 }
 
-export function queueTrackerChanges(before: Project, after: Project): Project {
+export function queueTrackerChanges(before: Project, after: Project, splitSource?: string): Project {
   if (!before.googleSheet || before === after) return after;
   const copiesChanged = (before.assemblyCopies ?? 1) !== (after.assemblyCopies ?? 1);
   const previous = new Map(before.parts.map((p) => [p.id, p]));
   let updates = after.pendingPartUpdates;
   for (const part of after.parts) {
     const old = previous.get(part.id);
+    // Queue both halves together. The existing allocation keeps its log and PDF.
+    if (splitSource && !old && part.included && part.allocationId === part.id) {
+      updates = queuePart(updates ?? [], part, {}, true, crypto.randomUUID());
+      continue;
+    }
     if (!old || part === old || part.revision !== old.revision) continue;
-    const review = !part.sourceStale && ready(part) !== ready(old),
+    const branchStockChanged =
+      before.googleSheet.assemblyKey &&
+      (part.material !== old.material ||
+        part.grain !== old.grain ||
+        part.grainAngle !== old.grainAngle ||
+        stockThickness(part) !== stockThickness(old));
+    const review = !part.sourceStale && (ready(part) !== ready(old) || !!branchStockChanged),
       notes = part.notes !== old.notes,
       name = part.name !== old.name,
-      quantity = copiesChanged && !part.sourceStale && part.quantity !== old.quantity;
+      quantity =
+        (copiesChanged || part.id === splitSource) && !part.sourceStale && part.quantity !== old.quantity;
     if (!review && !notes && !name && !quantity) continue;
     const known = before.googleSheet.keys.includes(sheetPartKey(part.id, part.revision));
     if (!part.included && !known) continue;
@@ -117,11 +131,8 @@ export function setCutCount(
   if (!delta) return project;
   if (delta > 0) next.cutDate = at.slice(0, 10);
   if (!next.cut) next.cutDate = undefined;
-  const event = { id: eventId, partId: id, revision: part.revision, delta, at };
-  const cutEvents = [
-    ...(project.cutEvents ?? []),
-    { ...event, name: part.name, material: part.material, by },
-  ];
+  const event = { id: eventId, partId: id, revision: part.revision, delta, at, by };
+  const cutEvents = [...(project.cutEvents ?? []), { ...event, name: part.name, material: part.material }];
   const known = project.googleSheet?.keys.includes(sheetPartKey(id, part.revision));
   const sync = !!project.googleSheet && (known || part.included);
   const updates =
@@ -202,6 +213,10 @@ export function applySheetSnapshot(project: Project, snapshot: SheetSnapshot, me
     const patch: Partial<typeof part> = { cut: (row.cut || 0) + localDelta };
     if (row.cutDate !== undefined && !localDelta) patch.cutDate = row.cutDate;
     const acceptMetadata = metadata && !dirtyReviews.has(key);
+    if (snapshot.link.assemblyKey && !dirtyReviews.has(key) && !part.sourceStale) {
+      if (row.material !== undefined) patch.material = row.material;
+      if (row.grain !== undefined) patch.grain = row.grain;
+    }
     if (acceptMetadata) {
       if (row.material !== undefined) patch.material = row.material;
       if (row.stockThickness !== undefined) patch.stockThickness = row.stockThickness;
@@ -244,5 +259,19 @@ export function applySheetSnapshot(project: Project, snapshot: SheetSnapshot, me
     cutEvents: mergeCutEvents(project, snapshot.cuts),
     googleSheet: { ...snapshot.link, copiesChecked: true },
     trackerUrl: snapshot.link.url,
+  };
+}
+
+// A repository owns one workbook. Local tab IDs and report baselines only apply
+// to that workbook. Never carry them into a replacement, even on the same branch.
+export function withRepositorySheet(project: Project, id?: string): Project {
+  const keep = !!id && project.googleSheet?.spreadsheetId === id;
+  if (project.teamSheetId === id && (keep || (!project.googleSheet && !project.trackerUrl))) return project;
+  return {
+    ...project,
+    teamSheetId: id,
+    googleSheet: keep ? project.googleSheet : undefined,
+    trackerUrl: keep ? project.trackerUrl : undefined,
+    reportSeed: project.teamSheetId === id ? project.reportSeed : undefined,
   };
 }
